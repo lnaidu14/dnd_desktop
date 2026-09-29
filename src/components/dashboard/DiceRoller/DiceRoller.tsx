@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState } from "react";
 import { rollDice } from "../../../utils/dice";
 import {
   Button,
@@ -12,13 +12,16 @@ import { AnimatePresence } from "framer-motion";
 import AnimatedDice from "./AnimatedDice";
 
 interface RollBreakdown {
-  rawRoll: number;
+  rolls: number[];
   modifier: number;
   total: number;
 }
 
+const MAX_DICE = 50;
+
 export default function DiceRoller() {
   const [diceSize, setDiceSize] = useState<string | null>("20");
+  const [diceCount, setDiceCount] = useState<number | string>(1);
   const [rollerMode, setRollerMode] = useState<string>("simple");
   const [isAnimating, setIsAnimating] = useState(false);
   const [modifier, setModifier] = useState<number | string>(0);
@@ -27,15 +30,18 @@ export default function DiceRoller() {
 
   const handleRoll = () => {
     const maxBound = diceSize ? parseInt(diceSize, 10) : 20;
-    const rawRoll = rollDice(maxBound);
+    const count = Math.min(Number(diceCount) || 1, MAX_DICE);
+
+    const rolls = Array.from({ length: count }, () => rollDice(maxBound));
 
     const staticBonus =
       typeof modifier === "number" ? modifier : parseInt(modifier, 10) || 0;
 
+    const rawRoll = rolls.reduce((sum, roll) => sum + roll, 0);
     const totalScore = rawRoll + staticBonus;
 
     setBreakdown({
-      rawRoll,
+      rolls,
       modifier: staticBonus,
       total: totalScore,
     });
@@ -46,12 +52,19 @@ export default function DiceRoller() {
   };
 
   return (
-    <div style={{ maxWidth: 400, margin: "0 auto", paddingTop: "2rem" }}>
+    <div
+      style={{
+        maxWidth: 400,
+        margin: "0 auto",
+        paddingTop: "2rem",
+      }}
+    >
       <h1>Dice Roller</h1>
 
       <Text size="sm" fw={500} mb={3}>
         Roller Style
       </Text>
+
       <SegmentedControl
         value={rollerMode}
         onChange={setRollerMode}
@@ -73,6 +86,15 @@ export default function DiceRoller() {
         />
 
         <NumberInput
+          label="Number of Dice"
+          value={diceCount}
+          onChange={setDiceCount}
+          min={1}
+          max={MAX_DICE}
+          allowDecimal={false}
+        />
+
+        <NumberInput
           label="Modifier"
           placeholder="+0"
           value={modifier}
@@ -88,22 +110,34 @@ export default function DiceRoller() {
         fullWidth
         size="md"
       >
-        Roll D{diceSize || 20}
+        Roll {diceCount || 1}D{diceSize || 20}
       </Button>
 
       {rollerMode === "simple" && breakdown !== null && (
-        <div style={{ marginTop: "1rem", textAlign: "center" }}>
+        <div
+          style={{
+            width: "100%",
+            maxWidth: "100vw",
+            padding: "0 2rem",
+            boxSizing: "border-box",
+            textAlign: "center",
+          }}
+        >
           <Text
             size="xs"
             color="dimmed"
-            style={{ letterSpacing: "1px", textTransform: "uppercase" }}
+            style={{
+              letterSpacing: "1px",
+              textTransform: "uppercase",
+            }}
           >
-            Breakdown: {breakdown.rawRoll} (d{diceSize})
+            Rolls: {breakdown.rolls.join(" + ")}
             {breakdown.modifier >= 0
-              ? `+ ${breakdown.modifier}`
-              : `- ${Math.abs(breakdown.modifier)}`}{" "}
+              ? ` + ${breakdown.modifier}`
+              : ` - ${Math.abs(breakdown.modifier)}`}{" "}
             mod
           </Text>
+
           <p
             data-testid="dice-result"
             style={{
@@ -120,7 +154,7 @@ export default function DiceRoller() {
       <AnimatePresence>
         {isAnimating && breakdown !== null && (
           <AnimatedDice
-            rawRoll={breakdown.rawRoll}
+            rolls={breakdown.rolls}
             modifier={breakdown.modifier}
             targetResult={breakdown.total}
             diceType={diceSize || "20"}
