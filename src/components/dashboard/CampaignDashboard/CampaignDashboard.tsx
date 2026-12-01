@@ -39,16 +39,20 @@ import {
 } from "@mantine/core";
 import {
   ArrowLeft,
+  ArrowRight,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Trash2,
 } from "lucide-react";
 import { notifications } from "@mantine/notifications";
 import { DragTokenPreview } from "../../campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
+import CombatTracker from "../CombatTracker/CombatTracker";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
@@ -66,9 +70,9 @@ export function CampaignDashboard({
   onUpdateCampaign,
   onBack,
 }: CampaignDashboardProps) {
-  const [activeTab, setActiveTab] = useState<"scenes" | "tokens" | "settings">(
-    "scenes",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "scenes" | "tokens" | "combat" | "settings"
+  >("scenes");
 
   const sceneForm = useForm<SceneFormValues>({
     mode: "controlled",
@@ -608,7 +612,6 @@ export function CampaignDashboard({
           {/* Workspace Header */}
           <Flex
             h={56}
-            px="md"
             align="center"
             justify="space-between"
             style={{
@@ -631,19 +634,22 @@ export function CampaignDashboard({
             flex={1}
             mih={0}
             w="100%"
+            pos="relative"
             style={{
               overflow: "hidden",
             }}
           >
             {/* Sidebar / Inspector */}
             <Box
+              component="aside"
+              id="campaign-dashboard-sidebar"
               h="100%"
               w={isSidebarCollapsed ? 0 : 320}
               miw={isSidebarCollapsed ? 0 : 320}
-              pos="relative"
               style={{
                 flexShrink: 0,
-                transition: "width 150ms ease",
+                overflow: "hidden",
+                transition: "width 150ms ease, min-width 150ms ease",
               }}
             >
               <Box
@@ -678,6 +684,8 @@ export function CampaignDashboard({
                       <Tabs.Tab value="scenes">Scenes</Tabs.Tab>
 
                       <Tabs.Tab value="tokens">Tokens</Tabs.Tab>
+
+                      <Tabs.Tab value="combat">Combat</Tabs.Tab>
 
                       <Tabs.Tab value="settings">Settings</Tabs.Tab>
                     </Tabs.List>
@@ -979,6 +987,13 @@ export function CampaignDashboard({
                     </Tabs.Panel>
 
                     {/* =========================
+                    COMBAT TAB
+                    ========================= */}
+                    <Tabs.Panel value="combat" h="100%">
+                      <CombatTracker />
+                    </Tabs.Panel>
+
+                    {/* =========================
                     SETTINGS TAB
                     ========================= */}
                     <Tabs.Panel value="settings" h="100%">
@@ -1017,27 +1032,6 @@ export function CampaignDashboard({
                   </Tabs>
                 )}
               </Box>
-              <ActionIcon
-                variant="default"
-                size="sm"
-                onClick={() => setIsSidebarCollapsed((prev) => !prev)}
-                title={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
-                aria-label={
-                  isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
-                }
-                style={{
-                  position: "absolute",
-                  top: 12,
-                  right: -14,
-                  zIndex: 20,
-                }}
-              >
-                {isSidebarCollapsed ? (
-                  <ChevronRight size={16} />
-                ) : (
-                  <ChevronLeft size={16} />
-                )}
-              </ActionIcon>
             </Box>
 
             {/* =========================
@@ -1073,6 +1067,28 @@ export function CampaignDashboard({
                 </Flex>
               )}
             </Box>
+            <ActionIcon
+              variant="default"
+              size="sm"
+              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+              title={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
+              aria-label={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
+              aria-expanded={!isSidebarCollapsed}
+              aria-controls="campaign-dashboard-sidebar"
+              style={{
+                position: "absolute",
+                top: 12,
+                left: isSidebarCollapsed ? 0 : 308,
+                zIndex: 20,
+                transition: "left 150ms ease",
+              }}
+            >
+              {isSidebarCollapsed ? (
+                <ArrowRight size={20} />
+              ) : (
+                <ArrowLeft size={20} />
+              )}
+            </ActionIcon>
           </Flex>
         </Flex>
         <DragOverlay>

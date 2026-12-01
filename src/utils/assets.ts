@@ -1,4 +1,16 @@
-import { mkdir, exists, copyFile, BaseDirectory, remove } from "@tauri-apps/plugin-fs";
+// Generate unique IDs for assets and other entities
+const assetIdCounter = Math.random();
+export function generateId(): string {
+  return `asset-${Date.now()}-${assetIdCounter}`;
+}
+
+import {
+  mkdir,
+  exists,
+  copyFile,
+  BaseDirectory,
+  remove,
+} from "@tauri-apps/plugin-fs";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
@@ -54,7 +66,6 @@ export async function saveMapAsset(
   return relativeDestination;
 }
 
-
 export async function deleteMapAsset(mapPath: string): Promise<void> {
   await remove(mapPath, {
     baseDir: BaseDirectory.AppData,
@@ -73,10 +84,16 @@ export async function getAssetUrl(relativePath: string): Promise<string> {
 }
 
 // Copy selected token file into AppData/assets/tokens/ and return relative path
-export async function saveTokenAsset(campaignId: string, sourceFilePath: string): Promise<string> {
-  const tokensDirExists = await exists(`campaigns/${campaignId}/assets/tokens`, {
-    baseDir: BaseDirectory.AppData,
-  });
+export async function saveTokenAsset(
+  campaignId: string,
+  sourceFilePath: string,
+): Promise<string> {
+  const tokensDirExists = await exists(
+    `campaigns/${campaignId}/assets/tokens`,
+    {
+      baseDir: BaseDirectory.AppData,
+    },
+  );
 
   if (!tokensDirExists) {
     await mkdir(`campaigns/${campaignId}/assets/tokens`, {
