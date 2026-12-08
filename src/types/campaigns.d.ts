@@ -12,6 +12,38 @@ export interface AbilityScores {
   charisma: number;
 }
 
+export type AbilityScoreName = keyof AbilityScores;
+export type Alignment =
+  | "Lawful Good"
+  | "Neutral Good"
+  | "Chaotic Good"
+  | "Lawful Neutral"
+  | "True Neutral"
+  | "Chaotic Neutral"
+  | "Lawful Evil"
+  | "Neutral Evil"
+  | "Chaotic Evil"
+  | "Unaligned";
+export type SkillName =
+  | "acrobatics"
+  | "animalHandling"
+  | "arcana"
+  | "athletics"
+  | "deception"
+  | "history"
+  | "insight"
+  | "intimidation"
+  | "investigation"
+  | "medicine"
+  | "nature"
+  | "perception"
+  | "performance"
+  | "persuasion"
+  | "religion"
+  | "sleightOfHand"
+  | "stealth"
+  | "survival";
+
 export interface HitPoints {
   current: number;
   maximum: number;
@@ -62,13 +94,17 @@ export interface ActorBase {
   name: string;
   kind: ActorKind;
   description?: string;
+  notes?: string;
   imageUrl?: string;
-  abilityScores?: AbilityScores;
-  hitPoints?: HitPoints;
-  armorClass?: number;
-  initiativeBonus?: number;
-  speed?: number;
-  proficiencyBonus?: number;
+  tokenImagePath?: string;
+  abilityScores: AbilityScores;
+  hitPoints: HitPoints;
+  armorClass: number;
+  initiativeBonus: number;
+  speed: number;
+  proficiencyBonus: number;
+  savingThrows: AbilityScoreName[];
+  skills: SkillName[];
   inventory: InventoryItem[];
   spells: ActorSpell[];
   conditions: Condition[];
@@ -77,9 +113,10 @@ export interface ActorBase {
 export interface Character extends ActorBase {
   kind: "character";
   playerName?: string;
-  className?: string;
-  level?: number;
-  species?: string;
+  className: string;
+  level: number;
+  race: string;
+  alignment: Alignment;
   background?: string;
 }
 

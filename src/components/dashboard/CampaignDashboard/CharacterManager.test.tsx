@@ -1,0 +1,293 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MantineProvider } from "@mantine/core";
+import { vi } from "vitest";
+import CharacterManager from "./CharacterManager";
+import type { Character, Token } from "@/types/campaigns";
+
+const importedToken: Token = {
+  id: "token-imported",
+  name: "Aria Portrait",
+  type: "npc",
+  imageUrl: "asset://aria.png",
+  relativePath: "campaigns/campaign-1/assets/tokens/aria.png",
+  allowDuplicates: true,
+};
+
+function renderManager(
+  overrides: Partial<React.ComponentProps<typeof CharacterManager>> = {},
+) {
+  const props: React.ComponentProps<typeof CharacterManager> = {
+    actors: [],
+    tokenImages: [],
+    canPlaceOnScene: false,
+    placedActorIds: [],
+    onImportToken: vi.fn().mockResolvedValue(null),
+    onCreateActor: vi.fn().mockResolvedValue(true),
+    onPlaceActor: vi.fn().mockResolvedValue(true),
+    ...overrides,
+  };
+
+  render(
+    <MantineProvider>
+      <CharacterManager {...props} />
+    </MantineProvider>,
+  );
+  return props;
+}
+
+async function chooseActorType(
+  user: ReturnType<typeof userEvent.setup>,
+  type: "NPC" | "Monster",
+) {
+  await user.click(await screen.findByRole("combobox", { name: "Type" }));
+  await user.click(await screen.findByText(type));
+}
+
+describe("CharacterManager", () => {
+  test("creates a character with common and character-specific sheet fields", async () => {
+    const user = userEvent.setup();
+    const props = renderManager();
+
+    await user.click(screen.getByRole("button", { name: "New actor" }));
+    await user.type(
+      await screen.findByRole("textbox", { name: "Name" }),
+      "Aria",
+    );
+    await user.type(screen.getByRole("textbox", { name: "Race" }), "Elf");
+    await user.type(screen.getByRole("textbox", { name: "Class" }), "Ranger");
+    await user.type(
+      screen.getByRole("textbox", { name: /Player name/ }),
+      "Sam",
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Background" }),
+      "Outlander",
+    );
+    await user.type(screen.getByRole("textbox", { name: "Notes" }), "Scout");
+
+    const savingThrows = screen.getByRole("combobox", {
+      name: "Saving throw proficiencies",
+    });
+    await user.type(savingThrows, "Dexterity");
+    await user.keyboard("{ArrowDown}{Enter}");
+
+    const skills = screen.getByRole("combobox", {
+      name: "Skill proficiencies",
+    });
+    await user.type(skills, "Perception");
+    await user.keyboard("{ArrowDown}{Enter}");
+
+    await user.click(await screen.findByRole("button", { name: "Save actor" }));
+
+    await waitFor(() => expect(props.onCreateActor).toHaveBeenCalledOnce());
+    expect(props.onCreateActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Aria",
+        playerName: "Sam",
+        race: "Elf",
+        className: "Ranger",
+        level: 1,
+        background: "Outlander",
+        alignment: "True Neutral",
+        abilityScores: {
+          strength: 10,
+          dexterity: 10,
+          constitution: 10,
+          intelligence: 10,
+          wisdom: 10,
+          charisma: 10,
+        },
+        hitPoints: { current: 10, maximum: 10 },
+        armorClass: 10,
+        speed: 30,
+        initiativeBonus: 0,
+        proficiencyBonus: 2,
+        savingThrows: ["dexterity"],
+        skills: ["perception"],
+        notes: "Scout",
+        kind: "character",
+        inventory: [],
+        spells: [],
+        conditions: [],
+      }),
+      false,
+    );
+  });
+
+  test("creates a monster with the same core stats and imported token image", async () => {
+    const user = userEvent.setup();
+    const props = renderManager({
+      canPlaceOnScene: true,
+      onImportToken: vi.fn().mockResolvedValue(importedToken),
+    });
+
+    await user.click(screen.getByRole("button", { name: "New actor" }));
+    await chooseActorType(user, "Monster");
+    await user.type(
+      await screen.findByRole("textbox", { name: "Name" }),
+      "Goblin",
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: "Challenge rating" }),
+      "1/4",
+    );
+    await user.click(await screen.findByRole("button", { name: "Import image" }));
+    await user.click(
+      await screen.findByRole("checkbox", {
+        name: /Place token on the active scene/,
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Save actor" }));
+
+    await waitFor(() => expect(props.onCreateActor).toHaveBeenCalledOnce());
+    expect(props.onCreateActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "monster",
+        name: "Goblin",
+        size: "Medium",
+        challengeRating: "1/4",
+        hitPoints: { current: 10, maximum: 10 },
+        armorClass: 10,
+        speed: 30,
+        initiativeBonus: 0,
+        abilityScores: expect.objectContaining({ strength: 10 }),
+        savingThrows: [],
+        skills: [],
+        imageUrl: importedToken.imageUrl,
+        tokenImagePath: importedToken.relativePath,
+      }),
+      true,
+    );
+  });
+
+  test("creates an NPC with common saving throws and skills", async () => {
+    const user = userEvent.setup();
+    const props = renderManager();
+
+    await user.click(screen.getByRole("button", { name: "New actor" }));
+    await chooseActorType(user, "NPC");
+    await user.type(
+      await screen.findByRole("textbox", { name: "Name" }),
+      "Mira",
+    );
+    await user.type(screen.getByRole("textbox", { name: "Role" }), "Healer");
+    await user.type(screen.getByRole("textbox", { name: "Faction" }), "Guild");
+    const skills = screen.getByRole("combobox", {
+      name: "Skill proficiencies",
+    });
+    await user.type(skills, "Persuasion");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Save actor" }));
+
+    await waitFor(() => expect(props.onCreateActor).toHaveBeenCalledOnce());
+    expect(props.onCreateActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "npc",
+        name: "Mira",
+        role: "Healer",
+        faction: "Guild",
+        skills: ["persuasion"],
+      }),
+      false,
+    );
+  });
+
+  test("requires a name, race, and class for characters", async () => {
+    const user = userEvent.setup();
+    const props = renderManager();
+
+    await user.click(screen.getByRole("button", { name: "New actor" }));
+    await user.click(await screen.findByRole("button", { name: "Save actor" }));
+
+    expect(await screen.findByText("Name is required")).toBeInTheDocument();
+    expect(screen.getByText("Race is required")).toBeInTheDocument();
+    expect(screen.getByText("Class is required")).toBeInTheDocument();
+    expect(props.onCreateActor).not.toHaveBeenCalled();
+  });
+
+  test("searches actors and toggles the selected actor details", async () => {
+    const user = userEvent.setup();
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: ["strength", "dexterity"],
+      skills: ["perception", "stealth"],
+      notes: "Scout",
+      inventory: [],
+      spells: [],
+      conditions: [],
+    };
+    renderManager({ actors: [character] });
+
+    expect(screen.getByText(/HP: 20\/24/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Aria/ }));
+    expect(screen.queryByText(/HP: 20\/24/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole("textbox", { name: "Search actors" }), "missing");
+    expect(screen.getByText("No actors match your search.")).toBeInTheDocument();
+  });
+
+  test("can place an existing campaign actor on the active scene", async () => {
+    const user = userEvent.setup();
+    const onPlaceActor = vi.fn().mockResolvedValue(true);
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [],
+      spells: [],
+      conditions: [],
+    };
+    renderManager({
+      actors: [character],
+      canPlaceOnScene: true,
+      onPlaceActor,
+    });
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Place token on current scene",
+      }),
+    );
+
+    expect(onPlaceActor).toHaveBeenCalledWith(character);
+  });
+});

@@ -22,7 +22,7 @@ describe("normalizeCampaign", () => {
   test("adds the current model collections to a legacy campaign", () => {
     const campaign = normalizeCampaign(legacyCampaign);
 
-    expect(campaign.schemaVersion).toBe(1);
+    expect(campaign.schemaVersion).toBe(2);
     expect(campaign.scenes).toEqual(legacyCampaign.scenes);
     expect(campaign.activeSceneId).toBe("scene-1");
     expect(campaign.actors).toEqual([]);
@@ -33,14 +33,14 @@ describe("normalizeCampaign", () => {
     expect(campaign.rollHistory).toEqual([]);
   });
 
-  test("preserves current collections", () => {
+  test("normalizes actors to the shared stat-sheet fields", () => {
     const character = {
       id: "character-1",
       name: "Aria",
       kind: "character",
-      inventory: [],
-      spells: [],
-      conditions: [],
+      race: "Elf",
+      className: "Ranger",
+      level: 2,
     };
     const campaign = normalizeCampaign({
       ...legacyCampaign,
@@ -49,14 +49,37 @@ describe("normalizeCampaign", () => {
       parties: [{ id: "party-1", name: "Adventurers", actorIds: ["character-1"] }],
     });
 
-    expect(campaign.actors).toEqual([character]);
+    expect(campaign.actors).toEqual([
+      expect.objectContaining({
+        ...character,
+        alignment: "Unaligned",
+        abilityScores: {
+          strength: 10,
+          dexterity: 10,
+          constitution: 10,
+          intelligence: 10,
+          wisdom: 10,
+          charisma: 10,
+        },
+        hitPoints: { current: 10, maximum: 10 },
+        armorClass: 10,
+        initiativeBonus: 0,
+        speed: 30,
+        proficiencyBonus: 2,
+        savingThrows: [],
+        skills: [],
+        inventory: [],
+        spells: [],
+        conditions: [],
+      }),
+    ]);
     expect(campaign.parties[0].actorIds).toEqual(["character-1"]);
   });
 
   test("rejects malformed or newer campaign data", () => {
     expect(() => normalizeCampaign(null)).toThrow("must be an object");
     expect(() =>
-      normalizeCampaign({ ...legacyCampaign, schemaVersion: 2 }),
+      normalizeCampaign({ ...legacyCampaign, schemaVersion: 3 }),
     ).toThrow("newer than supported");
     expect(() =>
       normalizeCampaign({ ...legacyCampaign, actors: {} }),
