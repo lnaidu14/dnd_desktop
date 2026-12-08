@@ -255,6 +255,7 @@ describe("CharacterManager", () => {
       race: "Elf",
       className: "Ranger",
       level: 3,
+      background: "Outlander",
       alignment: "Chaotic Good",
       abilityScores: {
         strength: 10,
@@ -279,6 +280,7 @@ describe("CharacterManager", () => {
     renderManager({ actors: [character] });
 
     expect(screen.getByText(/HP: 20\/24/)).toBeInTheDocument();
+    expect(screen.getByText("Background: Outlander")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Aria/ }));
     expect(screen.queryByText(/HP: 20\/24/)).not.toBeInTheDocument();
 

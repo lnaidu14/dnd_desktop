@@ -586,6 +586,11 @@ export default function CharacterManager({
                           Player: {selectedActor.playerName || "Unassigned"}
                         </Badge>
                         <Badge variant="light">{selectedActor.alignment}</Badge>
+                        {selectedActor.background && (
+                          <Badge variant="light">
+                            Background: {selectedActor.background}
+                          </Badge>
+                        )}
                       </>
                     )}
                     {selectedActor.kind === "npc" && selectedActor.faction && (
