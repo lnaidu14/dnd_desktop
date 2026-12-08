@@ -1,4 +1,4 @@
-import { Token } from "../../../types/campaigns";
+import { Token } from "@/types/campaigns";
 
 interface DragTokenPreviewProps {
   token: Token;

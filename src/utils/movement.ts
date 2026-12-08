@@ -1,5 +1,5 @@
-import { Token } from "../types/campaigns";
-import { GridPosition } from "../types/movement";
+import { Token } from "@/types/campaigns";
+import { GridPosition } from "@/types/movement";
 
 export const METERS_PER_CELL = 5;
 

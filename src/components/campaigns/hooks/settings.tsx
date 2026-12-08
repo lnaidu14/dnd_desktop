@@ -5,7 +5,7 @@ import {
   readTextFile,
   writeTextFile,
 } from "@tauri-apps/plugin-fs";
-import { Settings } from "../../../types/system";
+import { Settings } from "@/types/system";
 
 const DEFAULT_SETTINGS: Settings = {
   username: "",

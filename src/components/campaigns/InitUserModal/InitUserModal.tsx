@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useForm } from "@mantine/form";
 import { Button, SimpleGrid, Textarea, TextInput } from "@mantine/core";
-import { Settings } from "../../../types/system";
+import { Settings } from "@/types/system";
 
 interface InitUserModalProps {
   onSettingsInit: (settings: Settings) => void;

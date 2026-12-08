@@ -7,7 +7,8 @@ import {
 } from "@tauri-apps/plugin-fs";
 
 import { useForm } from "@mantine/form";
-import { Campaign } from "../../../types/campaigns";
+import { Campaign } from "@/types/campaigns";
+import { CURRENT_CAMPAIGN_SCHEMA_VERSION } from "@/utils/campaigns";
 import { Button, SimpleGrid, Textarea, TextInput } from "@mantine/core";
 
 interface CreateCampaignModalProps {
@@ -60,11 +61,18 @@ export function CreateCampaignModal({
 
       const newCampaign: Campaign = {
         id,
+        schemaVersion: CURRENT_CAMPAIGN_SCHEMA_VERSION,
         name: name.trim(),
         description: description.trim(),
         updatedAt: now,
         activeSceneId: "",
         scenes: [],
+        actors: [],
+        parties: [],
+        spells: [],
+        sessions: [],
+        notes: [],
+        rollHistory: [],
       };
 
       const campaignDir = `campaigns/${id}`;

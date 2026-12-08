@@ -1,4 +1,4 @@
-import DiceRoller from '../dashboard/DiceRoller/DiceRoller';
+import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
 
 export default function Playground() {
   return (

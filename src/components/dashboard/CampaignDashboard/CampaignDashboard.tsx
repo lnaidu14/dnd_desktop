@@ -6,19 +6,19 @@ import {
   readDir,
 } from "@tauri-apps/plugin-fs";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
-import { Campaign, Scene, Token } from "../../../types/campaigns";
+import { Campaign, Scene, Token } from "@/types/campaigns";
 import {
   saveMapAsset,
   getAssetUrl,
   saveTokenAsset,
   getImageSize,
   deleteMapAsset,
-} from "../../../utils/assets";
-import { MapGrid } from "../MapGrid/MapGrid";
+} from "@/utils/assets";
+import { MapGrid } from "@/components/dashboard/MapGrid/MapGrid";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { DragDropProvider, DragOverlay } from "@dnd-kit/react";
-import { DraggableToken } from "../Token/DraggableToken";
+import { DraggableToken } from "@/components/dashboard/Token/DraggableToken";
 import {
   ActionIcon,
   Box,
@@ -46,11 +46,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { notifications } from "@mantine/notifications";
-import { DragTokenPreview } from "../../campaigns/DragTokenPreview/DragTokenPreview";
+import { DragTokenPreview } from "@/components/campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
-import DiceRoller from "../DiceRoller/DiceRoller";
-import { MAX_ROLL_HISTORY } from "../../../utils/dice";
-import type { DiceRollResult } from "../../../utils/dice";
+import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
+import { MAX_ROLL_HISTORY } from "@/utils/dice";
+import type { DiceRollResult } from "@/utils/dice";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
