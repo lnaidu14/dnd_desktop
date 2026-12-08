@@ -1,0 +1,1052 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Collapse,
+  Group,
+  Image,
+  Modal,
+  MultiSelect,
+  NumberInput,
+  ScrollArea,
+  Select,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  Textarea,
+  Title,
+} from "@mantine/core";
+import { useForm } from "@mantine/form";
+import { notifications } from "@mantine/notifications";
+import type {
+  AbilityScoreName,
+  AbilityScores,
+  Actor,
+  ActorKind,
+  Alignment,
+  Character,
+  HitPoints,
+  Monster,
+  NPC,
+  SkillName,
+  Token,
+} from "@/types/campaigns";
+
+interface CharacterManagerProps {
+  actors: Actor[];
+  selectedActorId: string | null;
+  onSelectActor: (actorId: string | null) => void;
+  hoveredActorId: string | null;
+  onHoverActor: (actorId: string | null) => void;
+  tokenImages: Token[];
+  canPlaceOnScene: boolean;
+  placedActorIds: string[];
+  onImportToken: () => Promise<Token | null>;
+  onCreateActor: (actor: Actor, placeOnScene: boolean) => Promise<boolean>;
+  onUpdateActor: (actor: Actor) => Promise<boolean>;
+  onDeleteActor: (actor: Actor) => Promise<boolean>;
+  onPlaceActor: (actor: Actor) => Promise<boolean>;
+}
+
+interface ActorFormValues {
+  kind: ActorKind;
+  name: string;
+  playerName: string;
+  race: string;
+  className: string;
+  level: number;
+  background: string;
+  alignment: Alignment;
+  role: string;
+  faction: string;
+  size: string;
+  challengeRating: string;
+  abilityScores: AbilityScores;
+  hitPoints: HitPoints;
+  armorClass: number;
+  speed: number;
+  initiativeBonus: number;
+  proficiencyBonus: number;
+  savingThrows: AbilityScoreName[];
+  skills: SkillName[];
+  description: string;
+  notes: string;
+  tokenImageId: string | null;
+  tokenImageUrl: string | undefined;
+  tokenImagePath: string | undefined;
+  placeOnScene: boolean;
+}
+
+const ABILITY_SCORE_OPTIONS: { value: AbilityScoreName; label: string }[] = [
+  { value: "strength", label: "Strength" },
+  { value: "dexterity", label: "Dexterity" },
+  { value: "constitution", label: "Constitution" },
+  { value: "intelligence", label: "Intelligence" },
+  { value: "wisdom", label: "Wisdom" },
+  { value: "charisma", label: "Charisma" },
+];
+
+const SKILL_OPTIONS: { value: SkillName; label: string }[] = [
+  { value: "acrobatics", label: "Acrobatics" },
+  { value: "animalHandling", label: "Animal Handling" },
+  { value: "arcana", label: "Arcana" },
+  { value: "athletics", label: "Athletics" },
+  { value: "deception", label: "Deception" },
+  { value: "history", label: "History" },
+  { value: "insight", label: "Insight" },
+  { value: "intimidation", label: "Intimidation" },
+  { value: "investigation", label: "Investigation" },
+  { value: "medicine", label: "Medicine" },
+  { value: "nature", label: "Nature" },
+  { value: "perception", label: "Perception" },
+  { value: "performance", label: "Performance" },
+  { value: "persuasion", label: "Persuasion" },
+  { value: "religion", label: "Religion" },
+  { value: "sleightOfHand", label: "Sleight of Hand" },
+  { value: "stealth", label: "Stealth" },
+  { value: "survival", label: "Survival" },
+];
+
+const ALIGNMENTS: Alignment[] = [
+  "Lawful Good",
+  "Neutral Good",
+  "Chaotic Good",
+  "Lawful Neutral",
+  "True Neutral",
+  "Chaotic Neutral",
+  "Lawful Evil",
+  "Neutral Evil",
+  "Chaotic Evil",
+  "Unaligned",
+];
+const alignmentNames = new Set<string>(ALIGNMENTS);
+
+const KIND_OPTIONS = [
+  { value: "character", label: "Character" },
+  { value: "npc", label: "NPC" },
+  { value: "monster", label: "Monster" },
+];
+
+const initialValues: ActorFormValues = {
+  kind: "character",
+  name: "",
+  playerName: "",
+  race: "",
+  className: "",
+  level: 1,
+  background: "",
+  alignment: "True Neutral",
+  role: "",
+  faction: "",
+  size: "Medium",
+  challengeRating: "",
+  abilityScores: {
+    strength: 10,
+    dexterity: 10,
+    constitution: 10,
+    intelligence: 10,
+    wisdom: 10,
+    charisma: 10,
+  },
+  hitPoints: { current: 10, maximum: 10, temporary: 0 },
+  armorClass: 10,
+  speed: 30,
+  initiativeBonus: 0,
+  proficiencyBonus: 2,
+  savingThrows: [],
+  skills: [],
+  description: "",
+  notes: "",
+  tokenImageId: null,
+  tokenImageUrl: undefined,
+  tokenImagePath: undefined,
+  placeOnScene: false,
+};
+
+const abilityScoreNames = new Set(
+  ABILITY_SCORE_OPTIONS.map(({ value }) => value),
+);
+const skillNames = new Set(SKILL_OPTIONS.map(({ value }) => value));
+
+export default function CharacterManager({
+  actors,
+  selectedActorId,
+  onSelectActor,
+  hoveredActorId,
+  onHoverActor,
+  tokenImages,
+  canPlaceOnScene,
+  placedActorIds,
+  onImportToken,
+  onCreateActor,
+  onUpdateActor,
+  onDeleteActor,
+  onPlaceActor,
+}: CharacterManagerProps) {
+  const [formOpened, setFormOpened] = useState(false);
+  const [editingActorId, setEditingActorId] = useState<string | null>(null);
+  const [duplicatingActorId, setDuplicatingActorId] = useState<string | null>(
+    null,
+  );
+  const [search, setSearch] = useState("");
+  const [recentlyImportedImages, setRecentlyImportedImages] = useState<Token[]>(
+    [],
+  );
+  const selectedActorDetailsRef = useRef<HTMLDivElement>(null);
+
+  const form = useForm<ActorFormValues>({
+    mode: "controlled",
+    initialValues,
+    validate: {
+      name: (value) => (value.trim() ? null : "Name is required"),
+      race: (value, values) =>
+        values.kind === "character" && !value.trim()
+          ? "Race is required"
+          : null,
+      className: (value, values) =>
+        values.kind === "character" && !value.trim()
+          ? "Class is required"
+          : null,
+      level: (value, values) =>
+        values.kind !== "character" ||
+        (Number.isInteger(value) && value >= 1 && value <= 20)
+          ? null
+          : "Level must be between 1 and 20",
+      hitPoints: {
+        current: (value, values) =>
+          value >= 0 && value <= values.hitPoints.maximum
+            ? null
+            : "Current HP must be between 0 and maximum HP",
+        maximum: (value) =>
+          value >= 1 ? null : "Maximum HP must be at least 1",
+        temporary: (value) =>
+          value === undefined || (Number.isInteger(value) && value >= 0)
+            ? null
+            : "Temporary HP must be a non-negative whole number",
+      },
+    },
+  });
+
+  useEffect(() => {
+    if (
+      selectedActorId &&
+      !actors.some((actor) => actor.id === selectedActorId)
+    ) {
+      onSelectActor(actors[0]?.id ?? null);
+    }
+  }, [actors, onSelectActor, selectedActorId]);
+
+  const selectedActor = actors.find((actor) => actor.id === selectedActorId);
+  const filteredActors = actors.filter((actor) =>
+    `${actor.name} ${actor.kind}`.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  useEffect(() => {
+    if (!selectedActor) return;
+    if (
+      !`${selectedActor.name} ${selectedActor.kind}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+    ) {
+      setSearch("");
+    }
+  }, [search, selectedActor]);
+
+  useEffect(() => {
+    const details = selectedActorDetailsRef.current;
+    if (details && typeof details.scrollIntoView === "function") {
+      details.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [selectedActorId]);
+
+  const availableTokenImages = [
+    ...tokenImages,
+    ...recentlyImportedImages.filter(
+      (recent) => !tokenImages.some((token) => token.id === recent.id),
+    ),
+  ];
+  const selectedTokenImage = availableTokenImages.find(
+    (token) => token.id === form.values.tokenImageId,
+  );
+
+  function closeForm() {
+    setFormOpened(false);
+    setEditingActorId(null);
+    setDuplicatingActorId(null);
+    form.reset();
+  }
+
+  function openCreateForm() {
+    setEditingActorId(null);
+    setDuplicatingActorId(null);
+    form.reset();
+    setFormOpened(true);
+  }
+
+  function openActorForm(actor: Actor, mode: "edit" | "duplicate") {
+    setEditingActorId(mode === "edit" ? actor.id : null);
+    setDuplicatingActorId(mode === "duplicate" ? actor.id : null);
+    form.setValues({
+      kind: actor.kind,
+      name: actor.name,
+      playerName:
+        mode === "duplicate"
+          ? ""
+          : actor.kind === "character"
+            ? actor.playerName ?? ""
+            : "",
+      race: actor.kind === "character" ? actor.race : "",
+      className: actor.kind === "character" ? actor.className : "",
+      level: actor.kind === "character" ? actor.level : 1,
+      background: actor.kind === "character" ? actor.background ?? "" : "",
+      alignment: actor.kind === "character" ? actor.alignment : "True Neutral",
+      role: actor.kind === "npc" ? actor.role ?? "" : "",
+      faction: actor.kind === "npc" ? actor.faction ?? "" : "",
+      size: actor.kind === "monster" ? actor.size ?? "Medium" : "Medium",
+      challengeRating:
+        actor.kind === "monster" ? actor.challengeRating ?? "" : "",
+      abilityScores: actor.abilityScores,
+      hitPoints:
+        mode === "duplicate"
+          ? {
+              ...actor.hitPoints,
+              current: actor.hitPoints.maximum,
+              temporary: 0,
+            }
+          : {
+              ...actor.hitPoints,
+              temporary: actor.hitPoints.temporary ?? 0,
+            },
+      armorClass: actor.armorClass,
+      speed: actor.speed,
+      initiativeBonus: actor.initiativeBonus,
+      proficiencyBonus: actor.proficiencyBonus,
+      savingThrows: actor.savingThrows,
+      skills: actor.skills,
+      description: actor.description ?? "",
+      notes: actor.notes ?? "",
+      tokenImageId:
+        availableTokenImages.find(
+          (token) =>
+            (token.relativePath &&
+              token.relativePath === actor.tokenImagePath) ||
+            (actor.imageUrl && token.imageUrl === actor.imageUrl),
+        )?.id ?? null,
+      tokenImageUrl: actor.imageUrl,
+      tokenImagePath: actor.tokenImagePath,
+      placeOnScene: false,
+    });
+    form.clearErrors();
+    setFormOpened(true);
+  }
+
+  function openEditForm(actor: Actor) {
+    openActorForm(actor, "edit");
+  }
+
+  function openDuplicateForm(actor: Actor) {
+    openActorForm(actor, "duplicate");
+  }
+
+  async function handleImportToken() {
+    try {
+      const imported = await onImportToken();
+      if (imported) {
+        setRecentlyImportedImages((current) => [
+          ...current.filter((token) => token.id !== imported.id),
+          imported,
+        ]);
+        form.setFieldValue("tokenImageId", imported.id);
+        form.setFieldValue("tokenImageUrl", imported.imageUrl);
+        form.setFieldValue("tokenImagePath", imported.relativePath);
+      }
+    } catch (error) {
+      console.error("Failed to import actor token image:", error);
+      notifications.show({
+        color: "red",
+        title: "Token image not imported",
+        message: "The image could not be imported. Please try again.",
+      });
+    }
+  }
+
+  async function handleSubmit(values: ActorFormValues) {
+    const existingActor = editingActorId
+      ? actors.find((actor) => actor.id === editingActorId)
+      : undefined;
+    const sourceActor = duplicatingActorId
+      ? actors.find((actor) => actor.id === duplicatingActorId)
+      : undefined;
+    const commonFields = {
+      id: existingActor?.id ?? crypto.randomUUID(),
+      name: values.name.trim(),
+      description: values.description.trim() || undefined,
+      notes: values.notes.trim() || undefined,
+      imageUrl: values.tokenImageUrl,
+      tokenImagePath: values.tokenImagePath,
+      abilityScores: values.abilityScores,
+      hitPoints: values.hitPoints,
+      armorClass: values.armorClass,
+      speed: values.speed,
+      initiativeBonus: values.initiativeBonus,
+      proficiencyBonus: values.proficiencyBonus,
+      savingThrows: values.savingThrows,
+      skills: values.skills,
+      inventory: existingActor
+        ? existingActor.inventory
+        : (sourceActor?.inventory ?? []).map((item) => ({
+            ...item,
+            id: crypto.randomUUID(),
+          })),
+      spells: existingActor
+        ? existingActor.spells
+        : (sourceActor?.spells ?? []).map((spell) => ({ ...spell })),
+      conditions: existingActor ? existingActor.conditions : [],
+    };
+
+    const actor: Actor =
+      values.kind === "character"
+        ? ({
+            ...commonFields,
+            kind: "character",
+            playerName: values.playerName.trim() || undefined,
+            race: values.race.trim(),
+            className: values.className.trim(),
+            level: values.level,
+            background: values.background.trim() || undefined,
+            alignment: values.alignment,
+          } satisfies Character)
+        : values.kind === "npc"
+          ? ({
+              ...commonFields,
+              kind: "npc",
+              role: values.role.trim() || undefined,
+              faction: values.faction.trim() || undefined,
+            } satisfies NPC)
+          : ({
+              ...commonFields,
+              kind: "monster",
+              size: values.size.trim() || undefined,
+              challengeRating: values.challengeRating.trim() || undefined,
+            } satisfies Monster);
+
+    try {
+      const saved = existingActor
+        ? await onUpdateActor(actor)
+        : await onCreateActor(actor, values.placeOnScene);
+      if (!saved) {
+        notifications.show({
+          color: "red",
+          title: existingActor ? "Actor not updated" : "Actor not saved",
+          message: "The campaign could not be saved. Please try again.",
+        });
+        return;
+      }
+
+      onSelectActor(actor.id);
+      setFormOpened(false);
+      setEditingActorId(null);
+      setDuplicatingActorId(null);
+      form.reset();
+    } catch (error) {
+      console.error(
+        existingActor ? "Failed to update actor:" : "Failed to create actor:",
+        error,
+      );
+      notifications.show({
+        color: "red",
+        title: existingActor ? "Actor not updated" : "Actor not saved",
+        message: "The campaign could not be saved. Please try again.",
+      });
+    }
+  }
+
+  async function handleDeleteActor(actor: Actor) {
+    try {
+      if (await onDeleteActor(actor)) {
+        onSelectActor(null);
+      }
+    } catch (error) {
+      console.error("Failed to delete actor:", error);
+      notifications.show({
+        color: "red",
+        title: "Actor not deleted",
+        message: "The campaign could not be saved. Please try again.",
+      });
+    }
+  }
+
+  async function handlePlaceActor(actor: Actor) {
+    try {
+      const placed = await onPlaceActor(actor);
+      if (!placed) {
+        notifications.show({
+          color: "red",
+          title: "Token not placed",
+          message: "The actor could not be placed on the current scene.",
+        });
+      }
+    } catch (error) {
+      console.error("Failed to place actor token:", error);
+      notifications.show({
+        color: "red",
+        title: "Token not placed",
+        message: "The actor could not be placed on the current scene.",
+      });
+    }
+  }
+
+  return (
+    <>
+      <Stack h="100%" p="sm" gap="sm">
+        <Button
+          size="sm"
+          onClick={openCreateForm}
+        >
+          New actor
+        </Button>
+        <TextInput
+          aria-label="Search actors"
+          placeholder="Search actors"
+          value={search}
+          onChange={(event) => setSearch(event.currentTarget.value)}
+        />
+        <ScrollArea flex={1} mih={0}>
+          <Stack gap="sm">
+            {actors.length === 0 ? (
+              <Text c="dimmed" size="sm">
+                No actors yet. Create a character, NPC, or monster for this
+                campaign.
+              </Text>
+            ) : filteredActors.length === 0 ? (
+              <Text c="dimmed" size="sm">
+                No actors match your search.
+              </Text>
+            ) : (
+              <Stack gap="xs">
+                {filteredActors.map((actor) => (
+                  <Button
+                    key={actor.id}
+                    variant={actor.id === selectedActorId ? "light" : "default"}
+                    data-actor-highlighted={
+                      hoveredActorId === actor.id ? "true" : undefined
+                    }
+                    style={{
+                      boxShadow:
+                        hoveredActorId === actor.id
+                          ? "inset 0 0 0 2px var(--mantine-color-yellow-5)"
+                          : undefined,
+                    }}
+                    onMouseEnter={() => onHoverActor(actor.id)}
+                    onMouseLeave={() => onHoverActor(null)}
+                    onClick={() =>
+                      onSelectActor(
+                        selectedActorId === actor.id ? null : actor.id,
+                      )
+                    }
+                    fullWidth
+                    justify="space-between"
+                  >
+                    {actor.name}
+                    <Badge size="xs" variant="light">
+                      {actor.kind}
+                    </Badge>
+                  </Button>
+                ))}
+              </Stack>
+            )}
+            <Collapse expanded={Boolean(selectedActor)}>
+              {selectedActor && (
+                <Stack ref={selectedActorDetailsRef} gap="xs" pt="xs">
+                  <Group align="flex-start" wrap="nowrap">
+                    {selectedActor.imageUrl && (
+                      <Image
+                        src={selectedActor.imageUrl}
+                        alt={`${selectedActor.name} token`}
+                        w={56}
+                        h={56}
+                        radius="sm"
+                        fit="cover"
+                      />
+                    )}
+                    <div>
+                      <Title order={4}>{selectedActor.name}</Title>
+                      <Text size="sm" c="dimmed">
+                        {formatActorSubtitle(selectedActor)}
+                      </Text>
+                    </div>
+                  </Group>
+                  <Group gap="xs">
+                    <Badge>{selectedActor.kind}</Badge>
+                    {selectedActor.kind === "character" && (
+                      <>
+                        <Badge variant="light">
+                          Player: {selectedActor.playerName || "Unassigned"}
+                        </Badge>
+                        <Badge variant="light">{selectedActor.alignment}</Badge>
+                        {selectedActor.background && (
+                          <Badge variant="light">
+                            Background: {selectedActor.background}
+                          </Badge>
+                        )}
+                      </>
+                    )}
+                    {selectedActor.kind === "npc" && selectedActor.faction && (
+                      <Badge variant="light">{selectedActor.faction}</Badge>
+                    )}
+                  </Group>
+                  <SimpleGrid cols={2} spacing="xs">
+                    <Text size="sm">
+                      HP: {selectedActor.hitPoints.current}/
+                      {selectedActor.hitPoints.maximum}
+                      {selectedActor.hitPoints.temporary
+                        ? ` (+${selectedActor.hitPoints.temporary})`
+                        : ""}
+                    </Text>
+                    <Text size="sm">AC: {selectedActor.armorClass}</Text>
+                    <Text size="sm">Speed: {selectedActor.speed} ft.</Text>
+                    <Text size="sm">
+                      Initiative: {formatBonus(selectedActor.initiativeBonus)}
+                    </Text>
+                    <Text size="sm">
+                      Proficiency: {formatBonus(selectedActor.proficiencyBonus)}
+                    </Text>
+                  </SimpleGrid>
+                  <Text size="sm" fw={600}>
+                    Ability scores
+                  </Text>
+                  <SimpleGrid cols={3} spacing="xs">
+                    {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
+                      <Text key={value} size="xs">
+                        {label.slice(0, 3).toUpperCase()}:{" "}
+                        {selectedActor.abilityScores[value]}
+                      </Text>
+                    ))}
+                  </SimpleGrid>
+                  <Text size="sm">
+                    <strong>Saving throws:</strong>{" "}
+                    {formatList(selectedActor.savingThrows, formatAbilityName)}
+                  </Text>
+                  <Text size="sm">
+                    <strong>Skills:</strong>{" "}
+                    {formatList(
+                      selectedActor.skills,
+                      (skill) =>
+                        SKILL_OPTIONS.find((option) => option.value === skill)
+                          ?.label ?? skill,
+                    )}
+                  </Text>
+                  {selectedActor.description && (
+                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                      <strong>Description:</strong> {selectedActor.description}
+                    </Text>
+                  )}
+                  {selectedActor.notes && (
+                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                      <strong>Notes:</strong> {selectedActor.notes}
+                    </Text>
+                  )}
+                  <Group grow gap={4} wrap="nowrap">
+                    <Button
+                      size="xs"
+                      variant="default"
+                      aria-label="Edit actor"
+                      onClick={() => openEditForm(selectedActor)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      aria-label="Duplicate actor"
+                      onClick={() => openDuplicateForm(selectedActor)}
+                    >
+                      Duplicate
+                    </Button>
+                    <Button
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      aria-label="Delete actor"
+                      onClick={() => void handleDeleteActor(selectedActor)}
+                    >
+                      Delete
+                    </Button>
+                  </Group>
+                  {canPlaceOnScene &&
+                    !placedActorIds.includes(selectedActor.id) && (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        onClick={() => void handlePlaceActor(selectedActor)}
+                      >
+                        Place token on current scene
+                      </Button>
+                    )}
+                  {canPlaceOnScene &&
+                    placedActorIds.includes(selectedActor.id) && (
+                      <Text size="xs" c="dimmed">
+                        Already placed on the current scene.
+                      </Text>
+                    )}
+                </Stack>
+              )}
+            </Collapse>
+          </Stack>
+        </ScrollArea>
+      </Stack>
+
+      <Modal
+        opened={formOpened}
+        onClose={closeForm}
+        title={
+          editingActorId
+            ? "Edit actor"
+            : duplicatingActorId
+              ? "Duplicate actor"
+              : "Create actor"
+        }
+        size="lg"
+        centered
+      >
+        <form onSubmit={form.onSubmit(handleSubmit)}>
+          <ScrollArea.Autosize mah="70vh" offsetScrollbars>
+            <Stack gap="sm" pr="xs">
+              <Select
+                label="Type"
+                data={KIND_OPTIONS}
+                value={form.values.kind}
+                disabled={Boolean(editingActorId)}
+                onChange={(value) => {
+                  if (value === "character" || value === "npc" || value === "monster") {
+                    form.setFieldValue("kind", value);
+                  }
+                }}
+              />
+              <SimpleGrid cols={2}>
+                <TextInput
+                  label="Name"
+                  placeholder="Actor name"
+                  {...form.getInputProps("name")}
+                />
+                {form.values.kind === "character" && (
+                  <TextInput
+                    label="Player name (optional)"
+                    description="A temporary label until player accounts are available"
+                    {...form.getInputProps("playerName")}
+                  />
+                )}
+              </SimpleGrid>
+
+              {form.values.kind === "character" && (
+                <SimpleGrid cols={2}>
+                  <TextInput
+                    label="Race"
+                    placeholder="e.g. Elf"
+                    {...form.getInputProps("race")}
+                  />
+                  <TextInput
+                    label="Class"
+                    placeholder="e.g. Ranger"
+                    {...form.getInputProps("className")}
+                  />
+                  <NumberInput
+                    label="Level"
+                    min={1}
+                    max={20}
+                    allowDecimal={false}
+                    value={form.values.level}
+                    onChange={(value) =>
+                      form.setFieldValue("level", Number(value))
+                    }
+                    error={form.errors.level}
+                  />
+                  <TextInput
+                    label="Background"
+                    {...form.getInputProps("background")}
+                  />
+                  <Select
+                    label="Alignment"
+                    data={ALIGNMENTS}
+                    value={form.values.alignment}
+                    onChange={(value) => {
+                      if (value && alignmentNames.has(value)) {
+                        const alignment = ALIGNMENTS.find(
+                          (option) => option === value,
+                        );
+                        if (alignment) form.setFieldValue("alignment", alignment);
+                      }
+                    }}
+                  />
+                </SimpleGrid>
+              )}
+
+              {form.values.kind === "npc" && (
+                <SimpleGrid cols={2}>
+                  <TextInput
+                    label="Role"
+                    placeholder="e.g. Shopkeeper"
+                    {...form.getInputProps("role")}
+                  />
+                  <TextInput
+                    label="Faction"
+                    {...form.getInputProps("faction")}
+                  />
+                </SimpleGrid>
+              )}
+
+              {form.values.kind === "monster" && (
+                <SimpleGrid cols={2}>
+                  <TextInput label="Size" {...form.getInputProps("size")} />
+                  <TextInput
+                    label="Challenge rating"
+                    {...form.getInputProps("challengeRating")}
+                  />
+                </SimpleGrid>
+              )}
+
+              <Title order={5}>Shared stats</Title>
+              <SimpleGrid cols={3}>
+                {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
+                  <NumberInput
+                    key={value}
+                    label={label}
+                    min={1}
+                    max={30}
+                    allowDecimal={false}
+                    value={form.values.abilityScores[value]}
+                    onChange={(score) =>
+                      form.setFieldValue("abilityScores", {
+                        ...form.values.abilityScores,
+                        [value]: Number(score),
+                      })
+                    }
+                  />
+                ))}
+              </SimpleGrid>
+              <SimpleGrid cols={2}>
+                <NumberInput
+                  label="Current HP"
+                  min={0}
+                  allowDecimal={false}
+                  value={form.values.hitPoints.current}
+                  error={form.errors["hitPoints.current"]}
+                  onChange={(value) =>
+                    form.setFieldValue("hitPoints", {
+                      ...form.values.hitPoints,
+                      current: Number(value),
+                    })
+                  }
+                />
+                <NumberInput
+                  label="Maximum HP"
+                  min={1}
+                  allowDecimal={false}
+                  value={form.values.hitPoints.maximum}
+                  error={form.errors["hitPoints.maximum"]}
+                  onChange={(value) =>
+                    form.setFieldValue("hitPoints", {
+                      ...form.values.hitPoints,
+                      maximum: Number(value),
+                    })
+                  }
+                />
+                <NumberInput
+                  label="Temporary HP"
+                  min={0}
+                  allowDecimal={false}
+                  value={form.values.hitPoints.temporary ?? 0}
+                  error={form.errors["hitPoints.temporary"]}
+                  onChange={(value) =>
+                    form.setFieldValue("hitPoints", {
+                      ...form.values.hitPoints,
+                      temporary: Number(value),
+                    })
+                  }
+                />
+                <NumberInput
+                  label="Armor class"
+                  min={0}
+                  allowDecimal={false}
+                  value={form.values.armorClass}
+                  onChange={(value) =>
+                    form.setFieldValue("armorClass", Number(value))
+                  }
+                />
+                <NumberInput
+                  label="Speed (ft.)"
+                  min={0}
+                  allowDecimal={false}
+                  value={form.values.speed}
+                  onChange={(value) =>
+                    form.setFieldValue("speed", Number(value))
+                  }
+                />
+                <NumberInput
+                  label="Initiative bonus"
+                  allowDecimal={false}
+                  value={form.values.initiativeBonus}
+                  onChange={(value) =>
+                    form.setFieldValue("initiativeBonus", Number(value))
+                  }
+                />
+                <NumberInput
+                  label="Proficiency bonus"
+                  allowDecimal={false}
+                  value={form.values.proficiencyBonus}
+                  onChange={(value) =>
+                    form.setFieldValue("proficiencyBonus", Number(value))
+                  }
+                />
+              </SimpleGrid>
+              <MultiSelect
+                label="Saving throw proficiencies"
+                data={ABILITY_SCORE_OPTIONS}
+                searchable
+                value={form.values.savingThrows}
+                onChange={(values) =>
+                  form.setFieldValue(
+                    "savingThrows",
+                    values.filter((value): value is AbilityScoreName =>
+                      abilityScoreNames.has(value),
+                    ),
+                  )
+                }
+              />
+              <MultiSelect
+                label="Skill proficiencies"
+                data={SKILL_OPTIONS}
+                searchable
+                value={form.values.skills}
+                onChange={(values) =>
+                  form.setFieldValue(
+                    "skills",
+                    values.filter((value): value is SkillName =>
+                      skillNames.has(value),
+                    ),
+                  )
+                }
+              />
+
+              <Title order={5}>Token</Title>
+              <Group align="flex-end">
+                <Select
+                  label="Token image"
+                  placeholder="Choose an image"
+                  data={availableTokenImages.map((token) => ({
+                    value: token.id,
+                    label: token.name,
+                  }))}
+                  searchable
+                  clearable
+                  value={form.values.tokenImageId}
+                  onChange={(value) => {
+                    const selected = availableTokenImages.find(
+                      (token) => token.id === value,
+                    );
+                    form.setFieldValue("tokenImageId", value);
+                    form.setFieldValue("tokenImageUrl", selected?.imageUrl);
+                    form.setFieldValue(
+                      "tokenImagePath",
+                      selected?.relativePath,
+                    );
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  type="button"
+                  variant="light"
+                  onClick={() => void handleImportToken()}
+                >
+                  Import image
+                </Button>
+              </Group>
+              {form.values.tokenImageUrl && (
+                <Image
+                  src={form.values.tokenImageUrl}
+                  alt={`${selectedTokenImage?.name ?? "Actor"} token preview`}
+                  w={72}
+                  h={72}
+                  radius="sm"
+                  fit="cover"
+                />
+              )}
+              {!editingActorId && (
+                <Checkbox
+                  label="Place token on the active scene"
+                  description={
+                    canPlaceOnScene
+                      ? "The actor will also be placed in the first available grid cell."
+                      : "Select a scene with a map before placing a token."
+                  }
+                  disabled={!canPlaceOnScene}
+                  checked={form.values.placeOnScene}
+                  onChange={(event) =>
+                    form.setFieldValue(
+                      "placeOnScene",
+                      event.currentTarget.checked,
+                    )
+                  }
+                />
+              )}
+
+              <Textarea
+                label="Description"
+                rows={2}
+                {...form.getInputProps("description")}
+              />
+              <Textarea label="Notes" rows={2} {...form.getInputProps("notes")} />
+              <Group justify="flex-end">
+                <Button variant="default" onClick={closeForm} type="button">
+                  Cancel
+                </Button>
+                <Button type="submit">
+                  {editingActorId
+                    ? "Save changes"
+                    : duplicatingActorId
+                      ? "Create duplicate"
+                      : "Save actor"}
+                </Button>
+              </Group>
+            </Stack>
+          </ScrollArea.Autosize>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+function formatActorSubtitle(actor: Actor) {
+  if (actor.kind === "character") {
+    return `${actor.race} ${actor.className} · Level ${actor.level}`;
+  }
+  if (actor.kind === "npc") {
+    return [actor.role, actor.faction].filter(Boolean).join(" · ") || "NPC";
+  }
+  return [
+    actor.size || "Monster",
+    actor.challengeRating && `CR ${actor.challengeRating}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function formatBonus(value: number) {
+  return `${value >= 0 ? "+" : ""}${value}`;
+}
+
+function formatAbilityName(value: AbilityScoreName) {
+  return (
+    ABILITY_SCORE_OPTIONS.find((option) => option.value === value)?.label ??
+    value
+  );
+}
+
+function formatList<T extends string>(
+  values: T[],
+  formatter: (value: T) => string,
+) {
+  return values.length ? values.map(formatter).join(", ") : "None";
+}

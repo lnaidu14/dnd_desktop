@@ -6,7 +6,7 @@ import {
   readDir,
 } from "@tauri-apps/plugin-fs";
 import { open, confirm } from "@tauri-apps/plugin-dialog";
-import { Campaign, Scene, Token } from "@/types/campaigns";
+import { Actor, Campaign, Scene, Token } from "@/types/campaigns";
 import {
   saveMapAsset,
   getAssetUrl,
@@ -14,11 +14,11 @@ import {
   getImageSize,
   deleteMapAsset,
 } from "@/utils/assets";
+import { deleteCampaignActor, updateCampaignActor } from "@/utils/campaigns";
 import { MapGrid } from "@/components/dashboard/MapGrid/MapGrid";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { DragDropProvider, DragOverlay } from "@dnd-kit/react";
-import { DraggableToken } from "@/components/dashboard/Token/DraggableToken";
 import {
   ActionIcon,
   Box,
@@ -28,19 +28,14 @@ import {
   Flex,
   NumberInput,
   ScrollArea,
-  SimpleGrid,
   Stack,
   Tabs,
   Text,
   TextInput,
-  UnstyledButton,
-  Collapse,
 } from "@mantine/core";
 import {
   ArrowLeft,
   ArrowRight,
-  ChevronDown,
-  ChevronRight,
   FileIcon,
   Plus,
   Trash2,
@@ -49,6 +44,7 @@ import { notifications } from "@mantine/notifications";
 import { DragTokenPreview } from "@/components/campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
+import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
 
@@ -69,7 +65,7 @@ export function CampaignDashboard({
   onBack,
 }: CampaignDashboardProps) {
   const [activeTab, setActiveTab] = useState<
-    "scenes" | "tokens" | "dice" | "settings"
+    "scenes" | "actors" | "dice" | "settings"
   >("scenes");
 
   const sceneForm = useForm<SceneFormValues>({
@@ -98,9 +94,11 @@ export function CampaignDashboard({
   const [isAddingScene, setIsAddingScene] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [activeMapUrl, setActiveMapUrl] = useState<string | null>(null);
-  const [defaultTokensExpanded, setDefaultTokensExpanded] = useState(true);
-  const [customTokensExpanded, setCustomTokensExpanded] = useState(true);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
+  const [selectedActorId, setSelectedActorId] = useState<string | null>(
+    campaign.actors[0]?.id ?? null,
+  );
+  const [hoveredActorId, setHoveredActorId] = useState<string | null>(null);
 
   const defaultTokens: Token[] = [
     {
@@ -135,8 +133,7 @@ export function CampaignDashboard({
     },
   ];
 
-  const [availableTokens, setAvailableTokens] =
-    useState<Token[]>(defaultTokens);
+  const [tokenImages, setTokenImages] = useState<Token[]>(defaultTokens);
 
   const [draggingToken, setDraggingToken] = useState<Token | null>(null);
   const activeScene = campaign.scenes.find(
@@ -147,13 +144,27 @@ export function CampaignDashboard({
     activeScene?.tokens?.filter(
       (token) => token.row !== undefined && token.col !== undefined,
     ) ?? [];
-  const rollableEntities = [
+  const campaignActors = campaign.actors ?? [];
+  const actorIds = new Set(campaignActors.map((actor) => actor.id));
+  const rollableTokens = [
     ...new Map(
       campaign.scenes
         .flatMap((scene) => scene.tokens ?? [])
-        .filter((token) => token.type !== "object")
+        .filter(
+          (token) =>
+            token.type !== "object" &&
+            (!token.actorId || !actorIds.has(token.actorId)),
+        )
         .map((token) => [token.id, token]),
     ).values(),
+  ];
+  const rollableEntities = [
+    ...campaignActors.map((actor) => ({
+      id: actor.id,
+      name: actor.name,
+      type: actor.kind,
+    })),
+    ...rollableTokens,
   ];
 
   async function loadTokenAssets(): Promise<Token[]> {
@@ -225,29 +236,14 @@ export function CampaignDashboard({
     async function loadTokens() {
       try {
         const importedTokens = await loadTokenAssets();
-
-        const libraryTokens = [...defaultTokens, ...importedTokens];
-
-        const placedSourceIds = new Set(
-          activeScene?.tokens?.map((token) => token.sourceId).filter(Boolean),
-        );
-
-        const available = libraryTokens.filter((token) => {
-          if (token.allowDuplicates) {
-            return true;
-          }
-
-          return !placedSourceIds.has(token.id);
-        });
-
-        setAvailableTokens(available);
+        setTokenImages([...defaultTokens, ...importedTokens]);
       } catch (err) {
-        console.error("Failed loading tokens:", err);
+        console.error("Failed loading actor token images:", err);
       }
     }
 
     loadTokens();
-  }, [activeScene?.id, activeScene?.tokens]);
+  }, [campaign.id]);
 
   useEffect(() => {
     if (!activeScene?.mapImage) {
@@ -291,7 +287,7 @@ export function CampaignDashboard({
     });
   }
 
-  async function handleImportToken() {
+  async function handleImportToken(): Promise<Token | null> {
     try {
       const selected = await open({
         multiple: false,
@@ -314,35 +310,45 @@ export function CampaignDashboard({
             .pop()
             ?.split(".")[0] || "New Token";
 
-        setAvailableTokens((prev) => [
-          ...prev,
-          {
-            id: `token_${Date.now()}`,
-            name: fileName,
-            relativePath,
-            imageUrl: displayUrl,
-            row: 0,
-            col: 0,
-            type: "npc",
-            allowDuplicates: true,
-            isDefault: false,
-          },
-        ]);
+        const importedToken: Token = {
+          id: `token_${relativePath}`,
+          name: fileName,
+          relativePath,
+          imageUrl: displayUrl,
+          row: 0,
+          col: 0,
+          type: "npc",
+          allowDuplicates: true,
+          isDefault: false,
+        };
+        setTokenImages((prev) => [...prev, importedToken]);
+        return importedToken;
       }
+      return null;
     } catch (err) {
       if (
         err instanceof Error &&
         err.message.includes("already been imported")
       ) {
-        console.warn(err.message);
+        notifications.show({
+          color: "yellow",
+          title: "Image already imported",
+          message: err.message,
+        });
       } else {
-        console.error("Failed to import token:", err);
+        console.error("Failed to import actor token image:", err);
+        notifications.show({
+          color: "red",
+          title: "Token image not imported",
+          message: "The image could not be imported. Please try again.",
+        });
       }
+      return null;
     }
   }
 
   // Save changes to disk and lift state up
-  async function saveAndEmit(updatedCampaign: Campaign) {
+  async function saveAndEmit(updatedCampaign: Campaign): Promise<boolean> {
     try {
       await writeTextFile(
         `campaigns/${campaign.id}/${updatedCampaign.id}.json`,
@@ -351,9 +357,145 @@ export function CampaignDashboard({
       );
 
       onUpdateCampaign(updatedCampaign);
+      return true;
     } catch (err) {
       console.error("Failed to save campaign JSON:", err);
+      return false;
     }
+  }
+
+  function getFirstAvailableCell(scene: Scene) {
+    const gridSize = scene.gridSize > 0 ? scene.gridSize : 50;
+    const cols = Math.ceil((scene.mapWidth ?? 0) / gridSize);
+    const rows = Math.ceil((scene.mapHeight ?? 0) / gridSize);
+    const occupied = new Set(
+      (scene.tokens ?? [])
+        .filter(
+          (token) => token.row !== undefined && token.col !== undefined,
+        )
+        .map((token) => `${token.row},${token.col}`),
+    );
+
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        if (!occupied.has(`${row},${col}`)) return { row, col };
+      }
+    }
+
+    return null;
+  }
+
+  function createActorToken(actor: Actor, row: number, col: number): Token {
+    return {
+      id: crypto.randomUUID(),
+      sourceId: actor.tokenImagePath ?? actor.id,
+      actorId: actor.id,
+      name: actor.name,
+      type: actor.kind === "character" ? "player" : actor.kind,
+      imageUrl: actor.imageUrl,
+      relativePath: actor.tokenImagePath,
+      row,
+      col,
+      allowDuplicates: true,
+    };
+  }
+
+  async function handleCreateActor(actor: Actor, placeOnScene: boolean) {
+    let updatedScenes = campaign.scenes;
+
+    if (placeOnScene) {
+      if (!activeScene) return false;
+      const position = getFirstAvailableCell(activeScene);
+      if (!position) {
+        notifications.show({
+          color: "red",
+          title: "Token not placed",
+          message: "The active scene has no available grid cells.",
+        });
+        return false;
+      }
+
+      const placedToken = createActorToken(actor, position.row, position.col);
+      updatedScenes = campaign.scenes.map((scene) =>
+        scene.id === activeScene.id
+          ? { ...scene, tokens: [...(scene.tokens ?? []), placedToken] }
+          : scene,
+      );
+    }
+
+    return saveAndEmit({
+      ...campaign,
+      actors: [...(campaign.actors ?? []), actor],
+      scenes: updatedScenes,
+    });
+  }
+
+  async function handleUpdateActor(updatedActor: Actor) {
+    if (!campaign.actors.some((actor) => actor.id === updatedActor.id)) {
+      return false;
+    }
+
+    return saveAndEmit(updateCampaignActor(campaign, updatedActor));
+  }
+
+  async function handleDeleteActor(actor: Actor) {
+    const confirmed = await confirm(
+      `Delete ${actor.name}? All tokens linked to this actor will be removed from every scene.`,
+      {
+        title: "Delete Actor",
+        kind: "warning",
+      },
+    );
+
+    if (!confirmed) return false;
+
+    const saved = await saveAndEmit(deleteCampaignActor(campaign, actor.id));
+    if (saved) {
+      setSelectedTokenId(null);
+      setSelectedActorId((selectedId) =>
+        selectedId === actor.id ? null : selectedId,
+      );
+      setHoveredActorId((hoveredId) =>
+        hoveredId === actor.id ? null : hoveredId,
+      );
+    } else {
+      notifications.show({
+        color: "red",
+        title: "Actor not deleted",
+        message: "The campaign could not be saved. Please try again.",
+      });
+    }
+    return saved;
+  }
+
+  function handleExamineActor(actorId: string) {
+    if (!campaignActors.some((actor) => actor.id === actorId)) return;
+
+    setIsSidebarCollapsed(false);
+    setActiveTab("actors");
+    setSelectedActorId(actorId);
+  }
+
+  async function handlePlaceActor(actor: Actor) {
+    if (!activeScene) return false;
+    if (activeScene.tokens.some((token) => token.actorId === actor.id)) {
+      return false;
+    }
+
+    const position = getFirstAvailableCell(activeScene);
+    if (!position) return false;
+
+    const placedToken = createActorToken(actor, position.row, position.col);
+    const updatedCampaign: Campaign = {
+      ...campaign,
+      scenes: campaign.scenes.map((scene) =>
+        scene.id === activeScene.id
+          ? { ...scene, tokens: [...(scene.tokens ?? []), placedToken] }
+          : scene,
+      ),
+    };
+
+    return saveAndEmit(updatedCampaign);
   }
 
   async function handleDiceRollRecorded(result: DiceRollResult) {
@@ -424,26 +566,6 @@ export function CampaignDashboard({
       tokens: updatedTokens,
     });
 
-    // Only return non-duplicatable tokens to the sidebar.
-    if (!tokenToDelete.allowDuplicates) {
-      setAvailableTokens((prev) => {
-        const libraryId = tokenToDelete.sourceId ?? tokenToDelete.id;
-
-        if (prev.some((token) => token.id === libraryId)) {
-          return prev;
-        }
-
-        return [
-          ...prev,
-          {
-            ...tokenToDelete,
-            id: libraryId,
-            row: undefined,
-            col: undefined,
-          },
-        ];
-      });
-    }
   }
 
   async function handleDeleteScene(
@@ -623,9 +745,6 @@ export function CampaignDashboard({
       tokens: [...(activeScene.tokens ?? []), placedToken],
     });
 
-    if (!token.allowDuplicates) {
-      setAvailableTokens((prev) => prev.filter((t) => t.id !== token.id));
-    }
   }
 
   return (
@@ -687,7 +806,11 @@ export function CampaignDashboard({
                     value={activeTab}
                     onChange={(value) =>
                       setActiveTab(
-                        value as "scenes" | "tokens" | "dice" | "settings",
+                        value as
+                          | "scenes"
+                          | "actors"
+                          | "dice"
+                          | "settings",
                       )
                     }
                     h="100%"
@@ -708,7 +831,7 @@ export function CampaignDashboard({
                     <Tabs.List>
                       <Tabs.Tab value="scenes">Scenes</Tabs.Tab>
 
-                      <Tabs.Tab value="tokens">Tokens</Tabs.Tab>
+                      <Tabs.Tab value="actors">Actors</Tabs.Tab>
 
                       <Tabs.Tab value="dice">Dice</Tabs.Tab>
 
@@ -847,168 +970,31 @@ export function CampaignDashboard({
                       </Flex>
                     </Tabs.Panel>
 
-                    {/* =========================
-                    TOKENS TAB
-                    ========================= */}
-                    <Tabs.Panel value="tokens" h="100%">
-                      <Flex direction="column" h="100%" p="sm">
-                        {/* Token Header */}
-                        <Group justify="space-between" mb="xs">
-                          <Text fw={600}>Token Library</Text>
-
-                          <Button
-                            size="xs"
-                            variant="light"
-                            leftSection={<Plus size={14} />}
-                            onClick={handleImportToken}
-                          >
-                            Import Token
-                          </Button>
-                        </Group>
-
-                        <Text size="xs" c="dimmed" mb="sm">
-                          Drag any token onto the active map view.
-                        </Text>
-
-                        {/* Token Content */}
-                        <ScrollArea flex={1} mih={0}>
-                          <Stack gap="md">
-                            {/* =========================
-            DEFAULT TOKENS
-            ========================= */}
-                            <Box>
-                              <UnstyledButton
-                                w="100%"
-                                onClick={() =>
-                                  setDefaultTokensExpanded((prev) => !prev)
-                                }
-                                aria-expanded={defaultTokensExpanded}
-                              >
-                                <Group justify="space-between">
-                                  <Group gap="xs">
-                                    <Box
-                                      style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        transition: "transform 150ms ease",
-                                        transform: defaultTokensExpanded
-                                          ? "rotate(0deg)"
-                                          : "rotate(0deg)",
-                                      }}
-                                    >
-                                      {defaultTokensExpanded ? (
-                                        <ChevronDown size={16} />
-                                      ) : (
-                                        <ChevronRight size={16} />
-                                      )}
-                                    </Box>
-
-                                    <Text size="sm" fw={600}>
-                                      Default Tokens
-                                    </Text>
-                                  </Group>
-
-                                  <Text size="sm" c="dimmed">
-                                    {
-                                      availableTokens.filter(
-                                        (token) => token.isDefault,
-                                      ).length
-                                    }
-                                  </Text>
-                                </Group>
-                              </UnstyledButton>
-
-                              <Collapse
-                                expanded={defaultTokensExpanded}
-                                transitionDuration={200}
-                                transitionTimingFunction="ease"
-                              >
-                                <Stack gap="xs" mt="xs">
-                                  <Text size="xs" c="dimmed">
-                                    Built-in game tokens.
-                                  </Text>
-
-                                  <SimpleGrid cols={3} spacing="xs">
-                                    {availableTokens
-                                      .filter((token) => token.isDefault)
-                                      .map((token) => (
-                                        <DraggableToken
-                                          key={token.id}
-                                          token={token}
-                                        />
-                                      ))}
-                                  </SimpleGrid>
-                                </Stack>
-                              </Collapse>
-                            </Box>
-
-                            {/* =========================
-            CUSTOM TOKENS
-            ========================= */}
-                            <Box>
-                              <UnstyledButton
-                                w="100%"
-                                onClick={() =>
-                                  setCustomTokensExpanded((prev) => !prev)
-                                }
-                                aria-expanded={customTokensExpanded}
-                              >
-                                <Group justify="space-between">
-                                  <Group gap="xs">
-                                    <Box
-                                      style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                      }}
-                                    >
-                                      {customTokensExpanded ? (
-                                        <ChevronDown size={16} />
-                                      ) : (
-                                        <ChevronRight size={16} />
-                                      )}
-                                    </Box>
-
-                                    <Text size="sm" fw={600}>
-                                      Custom Tokens
-                                    </Text>
-                                  </Group>
-
-                                  <Text size="sm" c="dimmed">
-                                    {
-                                      availableTokens.filter(
-                                        (token) => !token.isDefault,
-                                      ).length
-                                    }
-                                  </Text>
-                                </Group>
-                              </UnstyledButton>
-
-                              <Collapse
-                                expanded={customTokensExpanded}
-                                transitionDuration={200}
-                                transitionTimingFunction="ease"
-                              >
-                                <Stack gap="xs" mt="xs">
-                                  <Text size="xs" c="dimmed">
-                                    Imported tokens.
-                                  </Text>
-
-                                  <SimpleGrid cols={3} spacing="xs">
-                                    {availableTokens
-                                      .filter((token) => !token.isDefault)
-                                      .map((token) => (
-                                        <DraggableToken
-                                          key={token.id}
-                                          token={token}
-                                        />
-                                      ))}
-                                  </SimpleGrid>
-                                </Stack>
-                              </Collapse>
-                            </Box>
-                          </Stack>
-                        </ScrollArea>
-                      </Flex>
+                    <Tabs.Panel value="actors" h="100%">
+                      <CharacterManager
+                        actors={campaignActors}
+                        selectedActorId={selectedActorId}
+                        onSelectActor={setSelectedActorId}
+                        hoveredActorId={hoveredActorId}
+                        onHoverActor={setHoveredActorId}
+                        tokenImages={tokenImages.filter(
+                          (token) => token.type !== "object",
+                        )}
+                        canPlaceOnScene={Boolean(
+                          activeScene &&
+                            activeScene.mapWidth &&
+                            activeScene.mapHeight &&
+                            activeScene.gridSize > 0,
+                        )}
+                        placedActorIds={(activeScene?.tokens ?? [])
+                          .map((token) => token.actorId)
+                          .filter((id): id is string => Boolean(id))}
+                        onImportToken={handleImportToken}
+                        onCreateActor={handleCreateActor}
+                        onUpdateActor={handleUpdateActor}
+                        onDeleteActor={handleDeleteActor}
+                        onPlaceActor={handlePlaceActor}
+                      />
                     </Tabs.Panel>
 
                     {/* =========================
@@ -1084,7 +1070,11 @@ export function CampaignDashboard({
                   cols={cols}
                   cellSize={displayCellSize}
                   tokens={placedTokens}
+                  actors={campaignActors}
                   onDeleteToken={handleDeleteToken}
+                  hoveredActorId={hoveredActorId}
+                  onHoverActor={setHoveredActorId}
+                  onExamineActor={handleExamineActor}
                   selectedTokenId={selectedTokenId}
                   onSelectToken={setSelectedTokenId}
                   onMoveToken={handleMoveToken}

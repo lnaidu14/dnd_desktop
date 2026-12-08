@@ -1,3 +1,68 @@
+.placed-token {
+  isolation: isolate;
+}
+
+.token-damage-overlay {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgb(220 38 38 / 42%);
+  pointer-events: none;
+  transition: height 220ms ease;
+}
+
+.placed-token:hover {
+  z-index: 20;
+  outline: 3px solid #facc15;
+  outline-offset: 2px;
+}
+
+.token-label {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: flex;
+  width: max-content;
+  max-width: calc(100% - 4px);
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 4px 3px;
+  transform: translateX(-50%);
+  border-radius: 4px 4px 9999px 9999px;
+  background: rgb(0 0 0 / 62%);
+  color: white;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 150ms ease,
+    max-width 150ms ease,
+    background-color 150ms ease,
+    border-radius 150ms ease;
+}
+
+.token-label-hp {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.placed-token:hover .token-label,
+.token-card:hover .token-label {
+  max-width: min(220px, calc(100vw - 16px));
+  border-radius: 4px;
+  background: rgb(0 0 0 / 86%);
+  opacity: 1;
+  visibility: visible;
+}
+
 .token-placement {
   animation: token-float-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }

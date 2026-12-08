@@ -1,6 +1,15 @@
-import type { Campaign } from "@/types/campaigns";
+import type { AbilityScores, Actor, ActorBase, Campaign } from "@/types/campaigns";
 
-export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 1;
+export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 3;
+
+const DEFAULT_ABILITY_SCORES: AbilityScores = {
+  strength: 10,
+  dexterity: 10,
+  constitution: 10,
+  intelligence: 10,
+  wisdom: 10,
+  charisma: 10,
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -16,6 +25,91 @@ function readRecordArray<T>(
     throw new TypeError(`Campaign field "${field}" must be an array of records.`);
   }
   return value as T[];
+}
+
+function normalizeActor(actor: Actor): Actor {
+  const common: ActorBase = {
+    ...actor,
+    abilityScores: actor.abilityScores ?? DEFAULT_ABILITY_SCORES,
+    hitPoints: {
+      ...(actor.hitPoints ?? { current: 10, maximum: 10 }),
+      temporary: actor.hitPoints?.temporary ?? 0,
+    },
+    armorClass: actor.armorClass ?? 10,
+    initiativeBonus: actor.initiativeBonus ?? 0,
+    speed: actor.speed ?? 30,
+    proficiencyBonus: actor.proficiencyBonus ?? 2,
+    savingThrows: actor.savingThrows ?? [],
+    skills: actor.skills ?? [],
+    inventory: actor.inventory ?? [],
+    spells: actor.spells ?? [],
+    conditions: actor.conditions ?? [],
+  };
+
+  if (actor.kind === "character") {
+    return {
+      ...actor,
+      ...common,
+      kind: "character",
+      race: actor.race ?? "",
+      className: actor.className ?? "",
+      level: actor.level ?? 1,
+      alignment: actor.alignment ?? "Unaligned",
+    };
+  }
+
+  if (actor.kind === "npc") {
+    return { ...actor, ...common, kind: "npc" };
+  }
+
+  return { ...actor, ...common, kind: "monster" };
+}
+
+export function updateCampaignActor(
+  campaign: Campaign,
+  updatedActor: Actor,
+): Campaign {
+  return {
+    ...campaign,
+    actors: campaign.actors.map((actor) =>
+      actor.id === updatedActor.id ? updatedActor : actor,
+    ),
+    scenes: campaign.scenes.map((scene) => ({
+      ...scene,
+      tokens: (scene.tokens ?? []).map((token) =>
+        token.actorId === updatedActor.id
+          ? {
+              ...token,
+              name: updatedActor.name,
+              imageUrl: updatedActor.imageUrl,
+              relativePath: updatedActor.tokenImagePath,
+              sourceId: updatedActor.tokenImagePath ?? updatedActor.id,
+            }
+          : token,
+      ),
+    })),
+  };
+}
+
+export function deleteCampaignActor(
+  campaign: Campaign,
+  actorId: string,
+): Campaign {
+  return {
+    ...campaign,
+    actors: campaign.actors.filter((actor) => actor.id !== actorId),
+    parties: campaign.parties.map((party) => ({
+      ...party,
+      actorIds: party.actorIds.filter((partyActorId) => partyActorId !== actorId),
+    })),
+    notes: campaign.notes.map((note) =>
+      note.actorId === actorId ? { ...note, actorId: undefined } : note,
+    ),
+    scenes: campaign.scenes.map((scene) => ({
+      ...scene,
+      tokens: (scene.tokens ?? []).filter((token) => token.actorId !== actorId),
+    })),
+  };
 }
 
 export function normalizeCampaign(value: unknown): Campaign {
@@ -48,7 +142,9 @@ export function normalizeCampaign(value: unknown): Campaign {
     name: value.name,
     schemaVersion: CURRENT_CAMPAIGN_SCHEMA_VERSION,
     scenes: readRecordArray<Campaign["scenes"][number]>(value, "scenes"),
-    actors: readRecordArray<Campaign["actors"][number]>(value, "actors"),
+    actors: readRecordArray<Campaign["actors"][number]>(value, "actors").map(
+      normalizeActor,
+    ),
     parties: readRecordArray<Campaign["parties"][number]>(value, "parties"),
     spells: readRecordArray<Campaign["spells"][number]>(value, "spells"),
     sessions: readRecordArray<Campaign["sessions"][number]>(value, "sessions"),
