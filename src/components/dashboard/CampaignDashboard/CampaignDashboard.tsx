@@ -3,17 +3,21 @@ import {
   BaseDirectory,
   exists,
   readDir,
+  writeFile,
 } from "@tauri-apps/plugin-fs";
-import { open, confirm } from "@tauri-apps/plugin-dialog";
+import { open, confirm, save as saveFile } from "@tauri-apps/plugin-dialog";
 import { Actor, Campaign, Scene, Token } from "@/types/campaigns";
 import {
   saveMapAsset,
   getAssetUrl,
   saveTokenAsset,
   getImageSize,
-  deleteMapAsset,
 } from "@/utils/assets";
 import { deleteCampaignActor, updateCampaignActor } from "@/utils/campaigns";
+import {
+  campaignStorage,
+  type CampaignSaves,
+} from "@/utils/campaignStorage";
 import { MapGrid } from "@/components/dashboard/MapGrid/MapGrid";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -23,12 +27,15 @@ import {
   Box,
   Button,
   Container,
+  Modal,
   Group,
   Flex,
   NumberInput,
   ScrollArea,
+  Select,
   Stack,
   Tabs,
+  Textarea,
   Text,
   TextInput,
 } from "@mantine/core";
@@ -50,6 +57,7 @@ import type { DiceRollResult } from "@/utils/dice";
 interface CampaignDashboardProps {
   campaign: Campaign;
   onUpdateCampaign: (updated: Campaign) => Promise<void>;
+  onCampaignRestored: (restored: Campaign) => void;
   onBack: () => void;
 }
 
@@ -58,9 +66,18 @@ interface SceneFormValues {
   mapImage: string | null;
 }
 
+function formatSaveDate(value?: string): string {
+  if (!value) return "Date unavailable";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Date unavailable"
+    : date.toLocaleString();
+}
+
 export function CampaignDashboard({
   campaign,
   onUpdateCampaign,
+  onCampaignRestored,
   onBack,
 }: CampaignDashboardProps) {
   const [activeTab, setActiveTab] = useState<
@@ -98,6 +115,18 @@ export function CampaignDashboard({
     campaign.actors[0]?.id ?? null,
   );
   const [hoveredActorId, setHoveredActorId] = useState<string | null>(null);
+  const [campaignSaves, setCampaignSaves] = useState<CampaignSaves>({
+    autoSave: null,
+    manualSaves: [],
+  });
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [isLoadModalOpen, setIsLoadModalOpen] = useState(false);
+  const [selectedSaveSlot, setSelectedSaveSlot] = useState("1");
+  const [manualSaveName, setManualSaveName] = useState("");
+  const [manualSaveDescription, setManualSaveDescription] = useState("");
+  const [isSavingManualSnapshot, setIsSavingManualSnapshot] = useState(false);
+  const [loadingSaveKey, setLoadingSaveKey] = useState<string | null>(null);
+  const [isExportingCampaign, setIsExportingCampaign] = useState(false);
 
   const defaultTokens: Token[] = [
     {
@@ -345,6 +374,7 @@ export function CampaignDashboard({
   async function saveAndEmit(updatedCampaign: Campaign): Promise<boolean> {
     try {
       await onUpdateCampaign(updatedCampaign);
+      void refreshCampaignSaves();
       return true;
     } catch (err) {
       console.error("Failed to save campaign bundle:", err);
@@ -356,6 +386,144 @@ export function CampaignDashboard({
       return false;
     }
   }
+
+  async function refreshCampaignSaves() {
+    try {
+      setCampaignSaves(await campaignStorage.listSaves(campaign.id));
+    } catch (error) {
+      console.error("Failed to load campaign saves:", error);
+      notifications.show({
+        title: "Campaign saves could not be loaded",
+        message: error instanceof Error ? error.message : String(error),
+        color: "red",
+      });
+    }
+  }
+
+  async function handleExportCampaign() {
+    setIsExportingCampaign(true);
+    try {
+      const safeName =
+        campaign.name
+          .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+          .trim()
+          .replace(/[ .]+$/, "") ||
+        "campaign";
+      const path = await saveFile({
+        defaultPath: `${safeName}.zip`,
+        filters: [{ name: "ZIP archive", extensions: ["zip"] }],
+      });
+      if (!path) return;
+
+      await writeFile(path, await campaignStorage.exportArchive(campaign.id));
+      notifications.show({
+        title: "Campaign exported",
+        message: `Saved campaign backup to ${path}`,
+        color: "green",
+      });
+    } catch (error) {
+      console.error("Failed to export campaign:", error);
+      notifications.show({
+        title: "Campaign export failed",
+        message: error instanceof Error ? error.message : String(error),
+        color: "red",
+      });
+    } finally {
+      setIsExportingCampaign(false);
+    }
+  }
+
+  async function handleSaveManualSnapshot() {
+    const slot = Number(selectedSaveSlot);
+    const existingSave = campaignSaves.manualSaves.find(
+      (save) => save.slot === slot,
+    );
+    if (existingSave) {
+      const confirmed = await confirm(
+        `Overwrite "${existingSave.name}" in save slot ${slot}?`,
+        { title: "Overwrite campaign save", kind: "warning" },
+      );
+      if (!confirmed) return;
+    }
+
+    setIsSavingManualSnapshot(true);
+    try {
+      await onUpdateCampaign(campaign);
+      await campaignStorage.saveManualSnapshot(
+        campaign.id,
+        slot,
+        manualSaveName,
+        manualSaveDescription,
+      );
+      await refreshCampaignSaves();
+      setIsSaveModalOpen(false);
+      notifications.show({
+        title: "Campaign saved",
+        message: `Saved to slot ${slot}.`,
+        color: "green",
+      });
+    } catch (error) {
+      console.error("Failed to create manual campaign save:", error);
+      notifications.show({
+        title: "Campaign save failed",
+        message: error instanceof Error ? error.message : String(error),
+        color: "red",
+      });
+    } finally {
+      setIsSavingManualSnapshot(false);
+    }
+  }
+
+  async function handleLoadCampaignSave(saveSlot: number | "auto") {
+    const saveName =
+      saveSlot === "auto"
+        ? "the autosave"
+        : `"${campaignSaves.manualSaves.find((entry) => entry.slot === saveSlot)?.name ?? `slot ${saveSlot}`}"`;
+    if (
+      saveSlot === "auto"
+        ? !campaignSaves.autoSave
+        : !campaignSaves.manualSaves.some((entry) => entry.slot === saveSlot)
+    ) {
+      return;
+    }
+    const confirmed = await confirm(
+      `Load ${saveName}? Your current campaign will be kept as the new autosave before switching.`,
+      { title: "Load campaign save", kind: "warning" },
+    );
+    if (!confirmed) return;
+
+    const saveKey = saveSlot === "auto" ? "auto" : `slot-${saveSlot}`;
+    setLoadingSaveKey(saveKey);
+    try {
+      const restoredCampaign =
+        saveSlot === "auto"
+          ? await campaignStorage.restoreAutoSave(campaign.id)
+          : await campaignStorage.restoreManualSave(campaign.id, saveSlot);
+      onCampaignRestored(restoredCampaign);
+      await refreshCampaignSaves();
+      setIsLoadModalOpen(false);
+      notifications.show({
+        title: "Campaign loaded",
+        message: `${saveName} is now the current campaign.`,
+        color: "green",
+      });
+    } catch (error) {
+      console.error("Failed to load campaign save:", error);
+      notifications.show({
+        title: "Campaign load failed",
+        message: error instanceof Error ? error.message : String(error),
+        color: "red",
+      });
+    } finally {
+      setLoadingSaveKey(null);
+    }
+  }
+
+  useEffect(() => {
+    if (activeTab === "settings") {
+      void refreshCampaignSaves();
+    }
+  }, [activeTab, campaign.id]);
 
   function getFirstAvailableCell(scene: Scene) {
     const gridSize = scene.gridSize > 0 ? scene.gridSize : 50;
@@ -590,22 +758,6 @@ export function CampaignDashboard({
       scenes: remainingScenes,
       activeSceneId: nextActiveId,
     };
-
-    const sceneToDelete = campaign.scenes.find(
-      (scene) => scene.id === sceneIdToDelete,
-    );
-
-    if (sceneToDelete?.mapImage) {
-      const isMapUsedElsewhere = campaign.scenes.some(
-        (scene) =>
-          scene.id !== sceneToDelete.id &&
-          scene.mapImage === sceneToDelete.mapImage,
-      );
-
-      if (!isMapUsedElsewhere) {
-        await deleteMapAsset(sceneToDelete.mapImage);
-      }
-    }
 
     await saveAndEmit(updatedCampaign);
   }
@@ -1003,6 +1155,49 @@ export function CampaignDashboard({
                     <Tabs.Panel value="settings" h="100%">
                       <ScrollArea h="100%">
                         <Stack gap="md" p="sm">
+                          <Stack gap="xs">
+                            <Text fw={600}>Campaign saves and backup</Text>
+                            <Text size="sm" c="dimmed">
+                              Each campaign update keeps one rolling autosave of
+                              the previous state. You can also keep up to 10
+                              named manual saves with campaign assets.
+                            </Text>
+                            <Group>
+                              <Button
+                                variant="default"
+                                onClick={() => {
+                                  const selected = campaignSaves.manualSaves.find(
+                                    (save) =>
+                                      save.slot === Number(selectedSaveSlot),
+                                  );
+                                  setManualSaveName(selected?.name ?? "");
+                                  setManualSaveDescription(
+                                    selected?.description ?? "",
+                                  );
+                                  setIsSaveModalOpen(true);
+                                }}
+                              >
+                                Save
+                              </Button>
+                              <Button
+                                variant="default"
+                                onClick={() => {
+                                  void refreshCampaignSaves();
+                                  setIsLoadModalOpen(true);
+                                }}
+                              >
+                                Load
+                              </Button>
+                            </Group>
+                            <Button
+                              variant="default"
+                              loading={isExportingCampaign}
+                              onClick={() => void handleExportCampaign()}
+                            >
+                              Export campaign ZIP
+                            </Button>
+                          </Stack>
+
                           {activeScene ? (
                             <>
                               <TextInput
@@ -1099,6 +1294,139 @@ export function CampaignDashboard({
             </ActionIcon>
           </Flex>
         </Flex>
+        <Modal
+          opened={isSaveModalOpen}
+          onClose={() => setIsSaveModalOpen(false)}
+          title="Save campaign"
+          centered
+        >
+          <Stack>
+            <Select
+              label="Save slot"
+              data={Array.from({ length: 10 }, (_, index) => ({
+                value: String(index + 1),
+                label: `Slot ${index + 1}${campaignSaves.manualSaves.some((save) => save.slot === index + 1) ? " (occupied)" : " (empty)"}`,
+              }))}
+              value={selectedSaveSlot}
+              onChange={(value) => {
+                if (!value) return;
+                setSelectedSaveSlot(value);
+                const selected = campaignSaves.manualSaves.find(
+                  (save) => save.slot === Number(value),
+                );
+                setManualSaveName(selected?.name ?? "");
+                setManualSaveDescription(selected?.description ?? "");
+              }}
+            />
+            <TextInput
+              label="Save name"
+              placeholder="e.g. Before entering the ruins"
+              maxLength={60}
+              value={manualSaveName}
+              onChange={(event) => setManualSaveName(event.currentTarget.value)}
+              required
+            />
+            <Textarea
+              label="Description (optional)"
+              placeholder="Describe the party's current situation"
+              maxLength={500}
+              autosize
+              minRows={2}
+              maxRows={5}
+              value={manualSaveDescription}
+              onChange={(event) =>
+                setManualSaveDescription(event.currentTarget.value)
+              }
+            />
+            <Text size="sm" c="dimmed">
+              Overwriting an occupied slot requires confirmation. You can keep
+              up to 10 manual saves.
+            </Text>
+            <Button
+              loading={isSavingManualSnapshot}
+              disabled={!manualSaveName.trim()}
+              onClick={() => void handleSaveManualSnapshot()}
+            >
+              Save to slot {selectedSaveSlot}
+            </Button>
+          </Stack>
+        </Modal>
+
+        <Modal
+          opened={isLoadModalOpen}
+          onClose={() => setIsLoadModalOpen(false)}
+          title="Load campaign save"
+          centered
+          size="lg"
+        >
+          <Stack>
+            <Group justify="space-between" align="flex-start">
+              <Stack gap={2}>
+                <Text fw={600}>Autosave</Text>
+                <Text size="sm" c="dimmed">
+                  {campaignSaves.autoSave
+                    ? formatSaveDate(campaignSaves.autoSave.savedAt)
+                    : "No autosave yet"}
+                </Text>
+              </Stack>
+              <Button
+                variant="light"
+                loading={loadingSaveKey === "auto"}
+                disabled={!campaignSaves.autoSave || loadingSaveKey !== null}
+                onClick={() => void handleLoadCampaignSave("auto")}
+              >
+                Load
+              </Button>
+            </Group>
+            <Text fw={600}>Manual saves</Text>
+            <ScrollArea.Autosize mah={420}>
+              <Stack gap="xs">
+                {Array.from({ length: 10 }, (_, index) => {
+                  const slot = index + 1;
+                  const save = campaignSaves.manualSaves.find(
+                    (entry) => entry.slot === slot,
+                  );
+                  return (
+                    <Group
+                      key={slot}
+                      justify="space-between"
+                      align="flex-start"
+                      p="xs"
+                      style={{
+                        border: "1px solid var(--mantine-color-default-border)",
+                        borderRadius: "var(--mantine-radius-sm)",
+                      }}
+                    >
+                      <Stack gap={2} style={{ flex: 1 }}>
+                        <Text fw={500}>
+                          {save ? save.name : `Slot ${slot} - Empty`}
+                        </Text>
+                        {save && (
+                          <>
+                            <Text size="xs" c="dimmed">
+                              Slot {slot} | {formatSaveDate(save.savedAt)}
+                            </Text>
+                            {save.description && (
+                              <Text size="sm">{save.description}</Text>
+                            )}
+                          </>
+                        )}
+                      </Stack>
+                      <Button
+                        variant="light"
+                        disabled={!save || loadingSaveKey !== null}
+                        loading={loadingSaveKey === `slot-${slot}`}
+                        onClick={() => void handleLoadCampaignSave(slot)}
+                      >
+                        Load
+                      </Button>
+                    </Group>
+                  );
+                })}
+              </Stack>
+            </ScrollArea.Autosize>
+          </Stack>
+        </Modal>
         <DragOverlay>
           {draggingToken ? <DragTokenPreview token={draggingToken} /> : null}
         </DragOverlay>

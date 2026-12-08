@@ -127,6 +127,15 @@ export function useCampaigns() {
     );
   }
 
+  function handleCampaignRestored(restoredCampaign: Campaign) {
+    setActiveCampaign(restoredCampaign);
+    setCampaigns((previous) =>
+      previous.map((campaign) =>
+        campaign.id === restoredCampaign.id ? restoredCampaign : campaign,
+      ),
+    );
+  }
+
   async function handleEditCampaign(updatedCampaign: Campaign) {
     try {
       await saveCampaign(updatedCampaign);
@@ -176,6 +185,7 @@ export function useCampaigns() {
     handleSelectCampaign,
     handleDeleteCampaign,
     handleUpdateCampaign,
+    handleCampaignRestored,
     handleEditCampaign,
     handleBackToCampaigns,
   };

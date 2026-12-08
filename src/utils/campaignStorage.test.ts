@@ -1,4 +1,9 @@
 import { describe, expect, test } from "vitest";
+import {
+  BlobWriter,
+  TextReader,
+  ZipWriter,
+} from "@zip.js/zip.js";
 import type { Campaign, Scene } from "@/types/campaigns";
 import {
   createCampaignStorage,
@@ -7,6 +12,7 @@ import {
 
 function createMemoryFileSystem() {
   const files = new Map<string, string>();
+  const binaryFiles = new Map<string, Uint8Array>();
   const directories = new Set<string>();
 
   function addDirectory(path: string) {
@@ -45,6 +51,13 @@ function createMemoryFileSystem() {
       }
       return [...entries].map(([name, isDirectory]) => ({ name, isDirectory }));
     },
+    async readFile(path) {
+      const binary = binaryFiles.get(path);
+      if (binary) return binary.slice();
+      const text = files.get(path);
+      if (text === undefined) throw new Error(`Missing file: ${path}`);
+      return new TextEncoder().encode(text);
+    },
     async readTextFile(path) {
       const content = files.get(path);
       if (content === undefined) throw new Error(`Missing file: ${path}`);
@@ -79,13 +92,20 @@ function createMemoryFileSystem() {
       const movedFiles = [...files.entries()].filter(([path]) =>
         path.startsWith(oldPrefix),
       );
+      const movedBinaryFiles = [...binaryFiles.entries()].filter(([path]) =>
+        path.startsWith(oldPrefix),
+      );
       for (const directory of movedDirectories) directories.delete(directory);
       for (const [path] of movedFiles) files.delete(path);
+      for (const [path] of movedBinaryFiles) binaryFiles.delete(path);
       for (const directory of movedDirectories) {
         directories.add(`${newPath}${directory.slice(oldPath.length)}`);
       }
       for (const [path, value] of movedFiles) {
         files.set(`${newPath}${path.slice(oldPath.length)}`, value);
+      }
+      for (const [path, value] of movedBinaryFiles) {
+        binaryFiles.set(`${newPath}${path.slice(oldPath.length)}`, value);
       }
       addDirectory(newPath.slice(0, newPath.lastIndexOf("/")));
     },
@@ -93,9 +113,14 @@ function createMemoryFileSystem() {
       addDirectory(path.slice(0, path.lastIndexOf("/")));
       files.set(path, contents);
     },
+    async writeFile(path, contents) {
+      addDirectory(path.slice(0, path.lastIndexOf("/")));
+      binaryFiles.set(path, contents.slice());
+      files.set(path, new TextDecoder().decode(contents));
+    },
   };
 
-  return { fileSystem, files };
+  return { fileSystem, files, binaryFiles };
 }
 
 function makeCampaign(id = "campaign-1"): Campaign {
@@ -278,7 +303,7 @@ describe("campaign storage", () => {
     expect((await storage.load(campaign.id))?.name).toBe(campaign.name);
     expect(
       files.has(
-        `campaigns/${campaign.id}/snapshots/snapshot-001/actors.json`,
+        `campaigns/${campaign.id}/snapshots/autosave/actors.json`,
       ),
     ).toBe(true);
   });
@@ -328,7 +353,7 @@ describe("campaign storage", () => {
     ).resolves.toBe(false);
   });
 
-  test("retains the five newest snapshots with chronological names", async () => {
+  test("stores one autosave with a stable folder name and actual timestamp", async () => {
     const { fileSystem, files } = createMemoryFileSystem();
     const storage = createCampaignStorage(
       fileSystem,
@@ -342,21 +367,402 @@ describe("campaign storage", () => {
 
     const root = `campaigns/${campaign.id}`;
     const snapshots = await fileSystem.readDir(`${root}/snapshots`);
-    expect(snapshots.map(({ name }) => name).sort()).toEqual([
-      "snapshot-002",
-      "snapshot-003",
-      "snapshot-004",
-      "snapshot-005",
-      "snapshot-006",
-    ]);
+    expect(snapshots.map(({ name }) => name)).toEqual(["autosave"]);
     expect(JSON.parse(files.get(`${root}/campaign.json`) ?? "{}").name).toBe(
       "Version 7",
     );
     expect(
       JSON.parse(
-        files.get(`${root}/snapshots/snapshot-006/campaign.json`) ?? "{}",
+        files.get(`${root}/snapshots/autosave/campaign.json`) ?? "{}",
       ).name,
     ).toBe("Version 6");
+    const saveInfo = JSON.parse(
+      files.get(`${root}/snapshots/autosave/save-info.json`) ?? "{}",
+    );
+    expect(saveInfo).toMatchObject({
+      kind: "autosave",
+      name: "Auto save",
+    });
+    expect(Number.isNaN(Date.parse(saveInfo.savedAt))).toBe(false);
+  });
+
+  test("renames the newest numbered autosave to autosave", async () => {
+    const { fileSystem } = createMemoryFileSystem();
+    const storage = createCampaignStorage(
+      fileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const imageBytes = new Uint8Array([0, 1, 2]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      imageBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      imageBytes,
+    );
+    await storage.save(campaign);
+    await storage.save({ ...campaign, name: "Current campaign" });
+    const snapshotsDirectory = `campaigns/${campaign.id}/snapshots`;
+    await fileSystem.rename(
+      `${snapshotsDirectory}/autosave`,
+      `${snapshotsDirectory}/snapshot-019`,
+    );
+
+    await expect(storage.listSaves(campaign.id)).resolves.toMatchObject({
+      autoSave: { id: "autosave" },
+    });
+    await expect(
+      fileSystem.exists(`${snapshotsDirectory}/autosave/campaign.json`),
+    ).resolves.toBe(true);
+    await expect(
+      fileSystem.exists(`${snapshotsDirectory}/snapshot-019`),
+    ).resolves.toBe(false);
+    await expect(storage.restoreAutoSave(campaign.id)).resolves.toMatchObject({
+      name: campaign.name,
+    });
+  });
+
+  test("lists and loads the rolling autosave", async () => {
+    const { fileSystem, binaryFiles } = createMemoryFileSystem();
+    const storage = createCampaignStorage(
+      fileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const originalImage = new Uint8Array([0, 1, 2]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      originalImage,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      originalImage,
+    );
+    await storage.save(campaign);
+    await storage.save({ ...campaign, name: "Changed campaign" });
+    const newerImage = new Uint8Array([3, 4, 5]);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      newerImage,
+    );
+
+    const saves = await storage.listSaves(campaign.id);
+    expect(saves.autoSave?.id).toBe("autosave");
+    expect(Number.isNaN(Date.parse(saves.autoSave?.savedAt ?? ""))).toBe(false);
+    const restored = await storage.restoreAutoSave(campaign.id);
+    expect(restored).toMatchObject({
+      id: campaign.id,
+      name: campaign.name,
+    });
+    await expect(storage.load(campaign.id)).resolves.toMatchObject({
+      name: campaign.name,
+    });
+    expect(
+      binaryFiles.get(
+        `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      ),
+    ).toEqual(originalImage);
+    await expect(storage.listSaves(campaign.id)).resolves.toMatchObject({
+      autoSave: { id: "autosave" },
+      manualSaves: [],
+    });
+  });
+
+  test("supports ten named manual save slots and confirms slot metadata", async () => {
+    const { fileSystem } = createMemoryFileSystem();
+    const storage = createCampaignStorage(
+      fileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const assetBytes = new Uint8Array([0, 1, 2]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      assetBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      assetBytes,
+    );
+    await storage.save(campaign);
+
+    for (let slot = 1; slot <= 10; slot += 1) {
+      await storage.saveManualSnapshot(
+        campaign.id,
+        slot,
+        `Save ${slot}`,
+        slot === 1 ? "Before the ruins" : undefined,
+      );
+    }
+
+    const saves = await storage.listSaves(campaign.id);
+    expect(saves.manualSaves).toHaveLength(10);
+    expect(saves.manualSaves[0]).toMatchObject({
+      slot: 1,
+      name: "Save 1",
+      description: "Before the ruins",
+    });
+    expect(Number.isNaN(Date.parse(saves.manualSaves[0].savedAt))).toBe(false);
+    await expect(
+      storage.saveManualSnapshot(campaign.id, 11, "Invalid"),
+    ).rejects.toThrow("between 1 and 10");
+  });
+
+  test("overwrites a manual slot and restores its campaign assets", async () => {
+    const { fileSystem, binaryFiles } = createMemoryFileSystem();
+    const storage = createCampaignStorage(
+      fileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const imageBytes = new Uint8Array([0, 3, 5, 255]);
+    const newerImageBytes = new Uint8Array([5, 4, 3, 2]);
+    const currentImageBytes = new Uint8Array([9, 8, 7, 6]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      imageBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      imageBytes,
+    );
+    await storage.save(campaign);
+    const firstSave = await storage.saveManualSnapshot(
+      campaign.id,
+      1,
+      "At the inn",
+    );
+
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      newerImageBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      newerImageBytes,
+    );
+    await storage.save({ ...campaign, name: "At the ruins" });
+    const replacementSave = await storage.saveManualSnapshot(
+      campaign.id,
+      1,
+      "At the ruins",
+      "After the journey",
+    );
+    expect(replacementSave.snapshotId).not.toBe(firstSave.snapshotId);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      currentImageBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      currentImageBytes,
+    );
+    await expect(storage.listSaves(campaign.id)).resolves.toMatchObject({
+      manualSaves: [
+        {
+          slot: 1,
+          name: "At the ruins",
+          description: "After the journey",
+          snapshotId: replacementSave.snapshotId,
+        },
+      ],
+    });
+
+    const restored = await storage.restoreManualSave(campaign.id, 1);
+    expect(restored.name).toBe("At the ruins");
+    expect(restored.scenes[0].mapImage).toBe(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+    );
+    expect(
+      binaryFiles.get(
+        `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      ),
+    ).toEqual(newerImageBytes);
+    expect(
+      binaryFiles.get(
+        `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      ),
+    ).toEqual(newerImageBytes);
+    await expect(
+      fileSystem.exists(`campaigns/${campaign.id}/snapshots/manual/index.json`),
+    ).resolves.toBe(true);
+    await expect(
+      fileSystem.exists(
+        `campaigns/${campaign.id}/snapshots/manual/slot-01/${firstSave.snapshotId}`,
+      ),
+    ).resolves.toBe(false);
+  });
+
+  test("keeps the existing save if replacing a slot cannot be committed", async () => {
+    const { fileSystem } = createMemoryFileSystem();
+    let failIndexCommit = false;
+    const failingFileSystem: CampaignStorageFileSystem = {
+      ...fileSystem,
+      async rename(oldPath, newPath) {
+        if (failIndexCommit && newPath.endsWith("/index.json")) {
+          throw new Error("index commit failed");
+        }
+        await fileSystem.rename(oldPath, newPath);
+      },
+    };
+    const storage = createCampaignStorage(
+      failingFileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const imageBytes = new Uint8Array([0, 1, 2]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      imageBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      imageBytes,
+    );
+    await storage.save(campaign);
+    const originalSave = await storage.saveManualSnapshot(
+      campaign.id,
+      1,
+      "Keep this save",
+    );
+    failIndexCommit = true;
+
+    await expect(
+      storage.saveManualSnapshot(campaign.id, 1, "Failed replacement"),
+    ).rejects.toThrow("index commit failed");
+    await expect(storage.listSaves(campaign.id)).resolves.toMatchObject({
+      manualSaves: [
+        { slot: 1, snapshotId: originalSave.snapshotId, name: "Keep this save" },
+      ],
+    });
+    await expect(storage.restoreManualSave(campaign.id, 1)).resolves.toMatchObject({
+      name: campaign.name,
+    });
+  });
+
+  test("rolls back the campaign root if restoring snapshot files fails", async () => {
+    const { fileSystem, binaryFiles } = createMemoryFileSystem();
+    let failNextRootAssetWrite = false;
+    let injectedFailure = false;
+    const failingFileSystem: CampaignStorageFileSystem = {
+      ...fileSystem,
+      async writeFile(path, contents) {
+        if (
+          failNextRootAssetWrite &&
+          !injectedFailure &&
+          path.endsWith("/assets/maps/clearing.png")
+        ) {
+          injectedFailure = true;
+          throw new Error("simulated restore failure");
+        }
+        await fileSystem.writeFile(path, contents);
+      },
+    };
+    const storage = createCampaignStorage(
+      failingFileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const targetImage = new Uint8Array([1, 2, 3]);
+    const currentImage = new Uint8Array([7, 8, 9]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      targetImage,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      targetImage,
+    );
+    await storage.save(campaign);
+    await storage.saveManualSnapshot(campaign.id, 1, "Target save");
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      currentImage,
+    );
+    await storage.save({ ...campaign, name: "Current campaign" });
+    failNextRootAssetWrite = true;
+
+    await expect(
+      storage.restoreManualSave(campaign.id, 1),
+    ).rejects.toThrow("simulated restore failure");
+    await expect(storage.load(campaign.id)).resolves.toMatchObject({
+      name: "Current campaign",
+    });
+    expect(
+      binaryFiles.get(
+        `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      ),
+    ).toEqual(currentImage);
+    await expect(
+      fileSystem.exists(`campaigns/${campaign.id}/snapshots/manual/index.json`),
+    ).resolves.toBe(true);
+  });
+
+  test("exports and imports a portable campaign ZIP with assets", async () => {
+    const { fileSystem, files, binaryFiles } = createMemoryFileSystem();
+    const storage = createCampaignStorage(
+      fileSystem,
+      async (path) => `runtime-url:${path}`,
+    );
+    const campaign = makeCampaign();
+    const imageBytes = new Uint8Array([0, 1, 2, 255]);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/maps`);
+    await fileSystem.mkdir(`campaigns/${campaign.id}/assets/tokens`);
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/maps/clearing.png`,
+      imageBytes,
+    );
+    await fileSystem.writeFile(
+      `campaigns/${campaign.id}/assets/tokens/aria.png`,
+      imageBytes,
+    );
+    await storage.save(campaign);
+
+    const archive = await storage.exportArchive(campaign.id);
+    const imported = await storage.importArchive(archive);
+    const importedRoot = `campaigns/${imported.id}`;
+
+    expect(imported.id).not.toBe(campaign.id);
+    expect(imported.name).toBe(campaign.name);
+    expect(imported.scenes[0].mapImage).toBe(
+      `campaigns/${imported.id}/assets/maps/clearing.png`,
+    );
+    expect(imported.actors[0].tokenImagePath).toBe(
+      `campaigns/${imported.id}/assets/tokens/aria.png`,
+    );
+    expect(binaryFiles.get(`${importedRoot}/assets/maps/clearing.png`)).toEqual(
+      imageBytes,
+    );
+    expect(files.has(`${importedRoot}/campaign.json`)).toBe(true);
+    expect((await storage.load(imported.id))?.name).toBe(campaign.name);
+  });
+
+  test("rejects unsafe ZIP paths without writing an imported campaign", async () => {
+    const { fileSystem } = createMemoryFileSystem();
+    const storage = createCampaignStorage(fileSystem);
+    const zipWriter = new ZipWriter(new BlobWriter("application/zip"));
+    await zipWriter.add("../outside.json", new TextReader("{}"));
+    const archiveBlob = await zipWriter.close();
+    const archive = new Uint8Array(await archiveBlob.arrayBuffer());
+
+    await expect(storage.importArchive(archive)).rejects.toThrow(
+      /unsafe filename|unsafe path/i,
+    );
+    await expect(fileSystem.readDir("campaigns")).resolves.toEqual([]);
   });
 
   test("rejects unsafe collection filenames from a manifest", async () => {

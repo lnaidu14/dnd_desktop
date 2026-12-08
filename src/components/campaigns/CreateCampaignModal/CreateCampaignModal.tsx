@@ -4,6 +4,8 @@ import { useForm } from "@mantine/form";
 import { Campaign } from "@/types/campaigns";
 import { CURRENT_CAMPAIGN_SCHEMA_VERSION } from "@/utils/campaigns";
 import { campaignStorage } from "@/utils/campaignStorage";
+import { open } from "@tauri-apps/plugin-dialog";
+import { readFile } from "@tauri-apps/plugin-fs";
 import { Button, SimpleGrid, Textarea, TextInput } from "@mantine/core";
 
 interface CreateCampaignModalProps {
@@ -21,6 +23,7 @@ export function CreateCampaignModal({
   onClose,
 }: CreateCampaignModalProps) {
   const [isSaving, setIsSaving] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   const campaignForm = useForm<CampaignFormValues>({
     mode: "uncontrolled",
@@ -72,6 +75,29 @@ export function CreateCampaignModal({
     }
   }
 
+  async function handleImportCampaign() {
+    setIsImporting(true);
+    try {
+      const selectedPath = await open({
+        multiple: false,
+        filters: [{ name: "Campaign ZIP", extensions: ["zip"] }],
+      });
+      if (!selectedPath || typeof selectedPath !== "string") return;
+
+      const campaign = await campaignStorage.importArchive(
+        await readFile(selectedPath),
+      );
+      onCampaignCreated(campaign);
+    } catch (error) {
+      console.error("Failed to import campaign:", error);
+      alert(
+        `Error importing campaign: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setIsImporting(false);
+    }
+  }
+
   return (
     <div
       style={{
@@ -111,13 +137,23 @@ export function CreateCampaignModal({
             {...campaignForm.getInputProps("description")}
           />
           <SimpleGrid cols={2}>
-            <Button mt="sm" onClick={onClose} color="red">
+            <Button mt="sm" onClick={onClose} color="red" disabled={isSaving || isImporting}>
               Cancel
             </Button>
-            <Button disabled={isSaving} type="submit" mt="sm">
+            <Button disabled={isSaving || isImporting} type="submit" mt="sm">
               {isSaving ? "Creating..." : "Create"}
             </Button>
           </SimpleGrid>
+          <Button
+            fullWidth
+            mt="sm"
+            variant="default"
+            type="button"
+            disabled={isSaving || isImporting}
+            onClick={() => void handleImportCampaign()}
+          >
+            {isImporting ? "Importing..." : "Import campaign from ZIP"}
+          </Button>
         </form>
       </div>
     </div>
