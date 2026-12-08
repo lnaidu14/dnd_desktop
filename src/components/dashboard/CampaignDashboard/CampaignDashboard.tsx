@@ -23,7 +23,6 @@ import {
   ActionIcon,
   Box,
   Button,
-  Checkbox,
   Container,
   Group,
   Flex,
@@ -39,8 +38,8 @@ import {
 } from "@mantine/core";
 import {
   ArrowLeft,
+  ArrowRight,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   FileIcon,
   Plus,
@@ -49,6 +48,9 @@ import {
 import { notifications } from "@mantine/notifications";
 import { DragTokenPreview } from "../../campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
+import DiceRoller from "../DiceRoller/DiceRoller";
+import { MAX_ROLL_HISTORY } from "../../../utils/dice";
+import type { DiceRollResult } from "../../../utils/dice";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
@@ -66,9 +68,9 @@ export function CampaignDashboard({
   onUpdateCampaign,
   onBack,
 }: CampaignDashboardProps) {
-  const [activeTab, setActiveTab] = useState<"scenes" | "tokens" | "settings">(
-    "scenes",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "scenes" | "tokens" | "dice" | "settings"
+  >("scenes");
 
   const sceneForm = useForm<SceneFormValues>({
     mode: "controlled",
@@ -145,6 +147,14 @@ export function CampaignDashboard({
     activeScene?.tokens?.filter(
       (token) => token.row !== undefined && token.col !== undefined,
     ) ?? [];
+  const rollableEntities = [
+    ...new Map(
+      campaign.scenes
+        .flatMap((scene) => scene.tokens ?? [])
+        .filter((token) => token.type !== "object")
+        .map((token) => [token.id, token]),
+    ).values(),
+  ];
 
   async function loadTokenAssets(): Promise<Token[]> {
     const tokenDir = `campaigns/${campaign.id}/assets/tokens`;
@@ -344,6 +354,23 @@ export function CampaignDashboard({
     } catch (err) {
       console.error("Failed to save campaign JSON:", err);
     }
+  }
+
+  async function handleDiceRollRecorded(result: DiceRollResult) {
+    await saveAndEmit({
+      ...campaign,
+      rollHistory: [result, ...(campaign.rollHistory ?? [])].slice(
+        0,
+        MAX_ROLL_HISTORY,
+      ),
+    });
+  }
+
+  async function handleClearDiceRollHistory() {
+    await saveAndEmit({
+      ...campaign,
+      rollHistory: [],
+    });
   }
 
   // Update properties on the active scene directly
@@ -608,7 +635,6 @@ export function CampaignDashboard({
           {/* Workspace Header */}
           <Flex
             h={56}
-            px="md"
             align="center"
             justify="space-between"
             style={{
@@ -631,19 +657,22 @@ export function CampaignDashboard({
             flex={1}
             mih={0}
             w="100%"
+            pos="relative"
             style={{
               overflow: "hidden",
             }}
           >
             {/* Sidebar / Inspector */}
             <Box
+              component="aside"
+              id="campaign-dashboard-sidebar"
               h="100%"
               w={isSidebarCollapsed ? 0 : 320}
               miw={isSidebarCollapsed ? 0 : 320}
-              pos="relative"
               style={{
                 flexShrink: 0,
-                transition: "width 150ms ease",
+                overflow: "hidden",
+                transition: "width 150ms ease, min-width 150ms ease",
               }}
             >
               <Box
@@ -657,7 +686,9 @@ export function CampaignDashboard({
                   <Tabs
                     value={activeTab}
                     onChange={(value) =>
-                      setActiveTab(value as "scenes" | "tokens" | "settings")
+                      setActiveTab(
+                        value as "scenes" | "tokens" | "dice" | "settings",
+                      )
                     }
                     h="100%"
                     styles={{
@@ -678,6 +709,8 @@ export function CampaignDashboard({
                       <Tabs.Tab value="scenes">Scenes</Tabs.Tab>
 
                       <Tabs.Tab value="tokens">Tokens</Tabs.Tab>
+
+                      <Tabs.Tab value="dice">Dice</Tabs.Tab>
 
                       <Tabs.Tab value="settings">Settings</Tabs.Tab>
                     </Tabs.List>
@@ -979,6 +1012,18 @@ export function CampaignDashboard({
                     </Tabs.Panel>
 
                     {/* =========================
+                    DICE TAB
+                    ========================= */}
+                    <Tabs.Panel value="dice" h="100%">
+                      <DiceRoller
+                        entities={rollableEntities}
+                        history={campaign.rollHistory ?? []}
+                        onRollRecorded={handleDiceRollRecorded}
+                        onClearHistory={handleClearDiceRollHistory}
+                      />
+                    </Tabs.Panel>
+
+                    {/* =========================
                     SETTINGS TAB
                     ========================= */}
                     <Tabs.Panel value="settings" h="100%">
@@ -1017,27 +1062,6 @@ export function CampaignDashboard({
                   </Tabs>
                 )}
               </Box>
-              <ActionIcon
-                variant="default"
-                size="sm"
-                onClick={() => setIsSidebarCollapsed((prev) => !prev)}
-                title={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
-                aria-label={
-                  isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
-                }
-                style={{
-                  position: "absolute",
-                  top: 12,
-                  right: -14,
-                  zIndex: 20,
-                }}
-              >
-                {isSidebarCollapsed ? (
-                  <ChevronRight size={16} />
-                ) : (
-                  <ChevronLeft size={16} />
-                )}
-              </ActionIcon>
             </Box>
 
             {/* =========================
@@ -1073,6 +1097,28 @@ export function CampaignDashboard({
                 </Flex>
               )}
             </Box>
+            <ActionIcon
+              variant="default"
+              size="sm"
+              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+              title={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
+              aria-label={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
+              aria-expanded={!isSidebarCollapsed}
+              aria-controls="campaign-dashboard-sidebar"
+              style={{
+                position: "absolute",
+                top: 12,
+                left: isSidebarCollapsed ? 0 : 308,
+                zIndex: 20,
+                transition: "left 150ms ease",
+              }}
+            >
+              {isSidebarCollapsed ? (
+                <ArrowRight size={20} />
+              ) : (
+                <ArrowLeft size={20} />
+              )}
+            </ActionIcon>
           </Flex>
         </Flex>
         <DragOverlay>
