@@ -12,7 +12,6 @@ const importedToken: Token = {
   type: "npc",
   imageUrl: "asset://aria.png",
   relativePath: "campaigns/campaign-1/assets/tokens/aria.png",
-  allowDuplicates: true,
 };
 
 function renderManager(
@@ -29,7 +28,6 @@ function renderManager(
     onHoverActor: vi.fn(),
     tokenImages: [],
     canPlaceOnScene: false,
-    placedActorIds: [],
     onImportToken: vi.fn().mockResolvedValue(null),
     onCreateActor: vi.fn().mockResolvedValue(true),
     onUpdateActor: vi.fn().mockResolvedValue(true),

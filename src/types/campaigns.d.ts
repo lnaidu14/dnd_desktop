@@ -134,20 +134,12 @@ export interface Monster extends ActorBase {
 
 export type Actor = Character | NPC | Monster;
 
-export interface Party {
-  id: string;
-  name: string;
-  description?: string;
-  actorIds: string[];
-}
-
 export interface Session {
   id: string;
   name: string;
   startedAt: string;
   endedAt?: string;
   sceneId?: string;
-  partyIds: string[];
   summary?: string;
 }
 
@@ -173,7 +165,6 @@ export interface Token {
   row?: number;
   col?: number;
   isDefault?: boolean;
-  allowDuplicates: boolean;
 }
 
 export interface Scene {
@@ -182,7 +173,6 @@ export interface Scene {
   mapWidth?: number;
   mapHeight?: number;
   gridSize: number;
-  gridEnabled: boolean;
   gridColor: string;
   mapImage: string;
   tokens: Token[];
@@ -195,7 +185,6 @@ export interface Campaign {
   description?: string;
   scenes: Scene[];
   actors: Actor[];
-  parties: Party[];
   spells: Spell[];
   sessions: Session[];
   notes: Note[];

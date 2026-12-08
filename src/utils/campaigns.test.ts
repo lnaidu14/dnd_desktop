@@ -5,15 +5,15 @@ import {
   updateCampaignActor,
 } from "./campaigns";
 
-const legacyCampaign = {
+const baseCampaign = {
   id: "campaign-1",
+  schemaVersion: 5,
   name: "The Lost Mine",
   scenes: [
     {
       id: "scene-1",
       name: "Goblin Cave",
       gridSize: 50,
-      gridEnabled: true,
       gridColor: "#ffffff",
       mapImage: "cave.png",
       tokens: [],
@@ -53,7 +53,6 @@ function makeCampaignWithActor() {
     actorId: actor.id,
     name: actor.name,
     type: "npc",
-    allowDuplicates: true,
     imageUrl: actor.imageUrl,
     relativePath: actor.tokenImagePath,
     row: 0,
@@ -61,17 +60,16 @@ function makeCampaignWithActor() {
   };
 
   return normalizeCampaign({
-    ...legacyCampaign,
+    ...baseCampaign,
     actors: [actor],
     scenes: [
-      { ...legacyCampaign.scenes[0], tokens: [linkedToken] },
+      { ...baseCampaign.scenes[0], tokens: [linkedToken] },
       {
-        ...legacyCampaign.scenes[0],
+        ...baseCampaign.scenes[0],
         id: "scene-2",
         tokens: [{ ...linkedToken, id: "token-linked-2" }],
       },
     ],
-    parties: [{ id: "party-1", name: "Party", actorIds: [actor.id] }],
     notes: [
       {
         id: "note-linked",
@@ -86,14 +84,13 @@ function makeCampaignWithActor() {
 }
 
 describe("normalizeCampaign", () => {
-  test("adds the current model collections to a legacy campaign", () => {
-    const campaign = normalizeCampaign(legacyCampaign);
+  test("fills missing collections in a campaign", () => {
+    const campaign = normalizeCampaign(baseCampaign);
 
-    expect(campaign.schemaVersion).toBe(3);
-    expect(campaign.scenes).toEqual(legacyCampaign.scenes);
+    expect(campaign.schemaVersion).toBe(5);
+    expect(campaign.scenes).toEqual(baseCampaign.scenes);
     expect(campaign.activeSceneId).toBe("scene-1");
     expect(campaign.actors).toEqual([]);
-    expect(campaign.parties).toEqual([]);
     expect(campaign.spells).toEqual([]);
     expect(campaign.sessions).toEqual([]);
     expect(campaign.notes).toEqual([]);
@@ -123,14 +120,13 @@ describe("normalizeCampaign", () => {
       }
     });
 
-    test("deletes an actor and cleans up scene, party, and note references", () => {
+    test("deletes an actor and cleans up scene and note references", () => {
       const campaign = makeCampaignWithActor();
       const actorId = campaign.actors[0].id;
       const updated = deleteCampaignActor(campaign, actorId);
 
       expect(updated.actors).toEqual([]);
       expect(updated.scenes.every((scene) => scene.tokens.length === 0)).toBe(true);
-      expect(updated.parties[0].actorIds).toEqual([]);
       expect(updated.notes[0].actorId).toBeUndefined();
     });
   });
@@ -145,10 +141,9 @@ describe("normalizeCampaign", () => {
       level: 2,
     };
     const campaign = normalizeCampaign({
-      ...legacyCampaign,
-      schemaVersion: 1,
+      ...baseCampaign,
+      schemaVersion: 5,
       actors: [character],
-      parties: [{ id: "party-1", name: "Adventurers", actorIds: ["character-1"] }],
     });
 
     expect(campaign.actors).toEqual([
@@ -175,16 +170,18 @@ describe("normalizeCampaign", () => {
         conditions: [],
       }),
     ]);
-    expect(campaign.parties[0].actorIds).toEqual(["character-1"]);
   });
 
-  test("rejects malformed or newer campaign data", () => {
+  test("rejects malformed or unsupported campaign data", () => {
     expect(() => normalizeCampaign(null)).toThrow("must be an object");
     expect(() =>
-      normalizeCampaign({ ...legacyCampaign, schemaVersion: 4 }),
+      normalizeCampaign({ ...baseCampaign, schemaVersion: 6 }),
     ).toThrow("newer than supported");
     expect(() =>
-      normalizeCampaign({ ...legacyCampaign, actors: {} }),
+      normalizeCampaign({ ...baseCampaign, schemaVersion: 4 }),
+    ).toThrow("older than supported");
+    expect(() =>
+      normalizeCampaign({ ...baseCampaign, actors: {} }),
     ).toThrow('field "actors" must be an array');
   });
 });

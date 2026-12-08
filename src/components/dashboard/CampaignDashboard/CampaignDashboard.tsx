@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import {
-  writeTextFile,
   BaseDirectory,
   exists,
   readDir,
@@ -50,7 +49,7 @@ import type { DiceRollResult } from "@/utils/dice";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
-  onUpdateCampaign: (updated: Campaign) => void;
+  onUpdateCampaign: (updated: Campaign) => Promise<void>;
   onBack: () => void;
 }
 
@@ -108,7 +107,6 @@ export function CampaignDashboard({
       row: 0,
       col: 0,
       type: "monster",
-      allowDuplicates: true,
       isDefault: true,
     },
     {
@@ -118,7 +116,6 @@ export function CampaignDashboard({
       row: 0,
       col: 0,
       type: "object",
-      allowDuplicates: true,
       isDefault: true,
     },
     {
@@ -128,7 +125,6 @@ export function CampaignDashboard({
       row: 0,
       col: 0,
       type: "monster",
-      allowDuplicates: false,
       isDefault: true,
     },
   ];
@@ -200,7 +196,6 @@ export function CampaignDashboard({
             row: 0,
             col: 0,
             type: "npc",
-            allowDuplicates: true,
             isDefault: false,
           };
         }),
@@ -318,7 +313,6 @@ export function CampaignDashboard({
           row: 0,
           col: 0,
           type: "npc",
-          allowDuplicates: true,
           isDefault: false,
         };
         setTokenImages((prev) => [...prev, importedToken]);
@@ -350,16 +344,15 @@ export function CampaignDashboard({
   // Save changes to disk and lift state up
   async function saveAndEmit(updatedCampaign: Campaign): Promise<boolean> {
     try {
-      await writeTextFile(
-        `campaigns/${campaign.id}/${updatedCampaign.id}.json`,
-        JSON.stringify(updatedCampaign, null, 2),
-        { baseDir: BaseDirectory.AppData },
-      );
-
-      onUpdateCampaign(updatedCampaign);
+      await onUpdateCampaign(updatedCampaign);
       return true;
     } catch (err) {
-      console.error("Failed to save campaign JSON:", err);
+      console.error("Failed to save campaign bundle:", err);
+      notifications.show({
+        title: "Campaign could not be saved",
+        message: err instanceof Error ? err.message : String(err),
+        color: "red",
+      });
       return false;
     }
   }
@@ -396,7 +389,6 @@ export function CampaignDashboard({
       relativePath: actor.tokenImagePath,
       row,
       col,
-      allowDuplicates: true,
     };
   }
 
@@ -637,7 +629,6 @@ export function CampaignDashboard({
       name: values.name.trim(),
       gridSize: 50,
       gridColor: "#ffffffff",
-      gridEnabled: false,
       mapImage: savedRelativePath,
       tokens: [],
     };
@@ -986,9 +977,6 @@ export function CampaignDashboard({
                             activeScene.mapHeight &&
                             activeScene.gridSize > 0,
                         )}
-                        placedActorIds={(activeScene?.tokens ?? [])
-                          .map((token) => token.actorId)
-                          .filter((id): id is string => Boolean(id))}
                         onImportToken={handleImportToken}
                         onCreateActor={handleCreateActor}
                         onUpdateActor={handleUpdateActor}
