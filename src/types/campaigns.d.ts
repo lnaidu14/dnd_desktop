@@ -1,3 +1,5 @@
+import type { DiceRollResult } from "../utils/dice";
+
 type TokenType =
   | "player"
   | "npc"
@@ -41,6 +43,7 @@ export interface Campaign {
   name: string;
   description?: string;
   scenes: Scene[];
+  rollHistory?: DiceRollResult[];
   activeSceneId?: string;
   updatedAt?: string;
 }

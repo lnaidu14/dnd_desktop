@@ -1,31 +1,68 @@
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import DiceRoller from './DiceRoller';
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MantineProvider } from "@mantine/core";
+import { vi } from "vitest";
+import DiceRoller from "./DiceRoller";
+import type { DiceRollEntity } from "./DiceRoller";
 
-describe('DiceRoller Component', () => {
-  test('renders initial layout correctly', () => {
-    render(<DiceRoller />);
-    
-    expect(screen.getByRole('heading', { name: /dice roller/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /roll dice/i })).toBeInTheDocument();
-    // Verify that no result text is showing initially
-    expect(screen.queryByTestId('dice-result')).not.toBeInTheDocument();
+describe("DiceRoller", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  test('displays a number between 1 and 6 when the button is clicked', async () => {
-    // Arrange
-    render(<DiceRoller />);
-    const button = screen.getByRole('button', { name: /roll dice/i });
+  test("rolls a die and adds the result to history", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    render(
+      <MantineProvider>
+        <DiceRoller />
+      </MantineProvider>,
+    );
 
-    // Act: Simulate human user interaction
-    await userEvent.click(button);
+    expect(
+      screen.getByRole("heading", { name: /dice roller/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Your rolls will appear here.")).toBeInTheDocument();
 
-    // Assert: Find the result element
-    const resultElement = screen.getByTestId('dice-result');
-    expect(resultElement).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /roll 1d20/i }));
 
-    // Check that the text matches a number from 1 to 6
-    const textContent = resultElement.textContent; // e.g., "Result: 4"
-    expect(textContent).toMatch(/Result: [1-6]/);
+    expect(screen.getByText("Latest roll")).toBeInTheDocument();
+    expect(screen.getByText("11", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("1d20")).toBeInTheDocument();
+  });
+
+  test("attaches a roll to the selected campaign entity", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const entity: DiceRollEntity = {
+      id: "token-player-1",
+      name: "Aria",
+      type: "player",
+    };
+    const onRollRecorded = vi.fn();
+    render(
+      <MantineProvider>
+        <DiceRoller
+          entities={[entity]}
+          history={[]}
+          onRollRecorded={onRollRecorded}
+        />
+      </MantineProvider>,
+    );
+
+    const selectInputs = screen.getAllByRole("combobox");
+    await userEvent.click(selectInputs[1]);
+    await userEvent.click(
+      await screen.findByText("Aria (player)"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /roll 1d20/i }));
+
+    expect(onRollRecorded).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityId: entity.id,
+        entityName: entity.name,
+        entityType: entity.type,
+        total: 11,
+      }),
+    );
+    expect(screen.getByText("Roll for Aria (player)")).toBeInTheDocument();
   });
 });

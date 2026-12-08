@@ -1,20 +1,27 @@
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Button, Text } from "@mantine/core";
+import type { DiceRollMode } from "../../../utils/dice";
 
 interface AnimatedDiceProps {
   rolls: number[];
+  count: number;
   modifier: number;
   targetResult: number;
   diceType: string;
+  mode: DiceRollMode;
+  keptRoll?: number;
   onClose: () => void;
 }
 
 export default function AnimatedDice({
   rolls,
+  count,
   modifier,
   targetResult,
   diceType,
+  mode,
+  keptRoll,
   onClose,
 }: AnimatedDiceProps) {
   const [isSpinning, setIsSpinning] = useState(true);
@@ -91,7 +98,8 @@ export default function AnimatedDice({
             marginBottom: "2rem",
           }}
         >
-          Rolling {rolls.length}D{diceType}
+          Rolling {count}D{diceType}
+          {mode === "normal" ? "" : ` (${mode})`}
         </h2>
 
         <div
@@ -189,7 +197,9 @@ export default function AnimatedDice({
             </Text>
 
             <Text size="sm" color="dimmed" mt={4}>
-              {rolls.join(" + ")}
+              {mode === "normal"
+                ? rolls.join(" + ")
+                : `${rolls.join(" / ")} (${mode}, kept ${keptRoll})`}
               {modifier >= 0
                 ? ` + ${modifier}`
                 : ` - ${Math.abs(modifier)}`}{" "}

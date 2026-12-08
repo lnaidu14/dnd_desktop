@@ -1,9 +1,3 @@
-// Generate unique IDs for assets and other entities
-const assetIdCounter = Math.random();
-export function generateId(): string {
-  return `asset-${Date.now()}-${assetIdCounter}`;
-}
-
 import {
   mkdir,
   exists,

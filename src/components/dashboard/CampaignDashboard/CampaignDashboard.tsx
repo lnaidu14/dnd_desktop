@@ -23,7 +23,6 @@ import {
   ActionIcon,
   Box,
   Button,
-  Checkbox,
   Container,
   Group,
   Flex,
@@ -41,18 +40,17 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   FileIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Trash2,
 } from "lucide-react";
 import { notifications } from "@mantine/notifications";
 import { DragTokenPreview } from "../../campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
-import CombatTracker from "../CombatTracker/CombatTracker";
+import DiceRoller from "../DiceRoller/DiceRoller";
+import { MAX_ROLL_HISTORY } from "../../../utils/dice";
+import type { DiceRollResult } from "../../../utils/dice";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
@@ -71,7 +69,7 @@ export function CampaignDashboard({
   onBack,
 }: CampaignDashboardProps) {
   const [activeTab, setActiveTab] = useState<
-    "scenes" | "tokens" | "combat" | "settings"
+    "scenes" | "tokens" | "dice" | "settings"
   >("scenes");
 
   const sceneForm = useForm<SceneFormValues>({
@@ -149,6 +147,14 @@ export function CampaignDashboard({
     activeScene?.tokens?.filter(
       (token) => token.row !== undefined && token.col !== undefined,
     ) ?? [];
+  const rollableEntities = [
+    ...new Map(
+      campaign.scenes
+        .flatMap((scene) => scene.tokens ?? [])
+        .filter((token) => token.type !== "object")
+        .map((token) => [token.id, token]),
+    ).values(),
+  ];
 
   async function loadTokenAssets(): Promise<Token[]> {
     const tokenDir = `campaigns/${campaign.id}/assets/tokens`;
@@ -348,6 +354,23 @@ export function CampaignDashboard({
     } catch (err) {
       console.error("Failed to save campaign JSON:", err);
     }
+  }
+
+  async function handleDiceRollRecorded(result: DiceRollResult) {
+    await saveAndEmit({
+      ...campaign,
+      rollHistory: [result, ...(campaign.rollHistory ?? [])].slice(
+        0,
+        MAX_ROLL_HISTORY,
+      ),
+    });
+  }
+
+  async function handleClearDiceRollHistory() {
+    await saveAndEmit({
+      ...campaign,
+      rollHistory: [],
+    });
   }
 
   // Update properties on the active scene directly
@@ -663,7 +686,9 @@ export function CampaignDashboard({
                   <Tabs
                     value={activeTab}
                     onChange={(value) =>
-                      setActiveTab(value as "scenes" | "tokens" | "settings")
+                      setActiveTab(
+                        value as "scenes" | "tokens" | "dice" | "settings",
+                      )
                     }
                     h="100%"
                     styles={{
@@ -685,7 +710,7 @@ export function CampaignDashboard({
 
                       <Tabs.Tab value="tokens">Tokens</Tabs.Tab>
 
-                      <Tabs.Tab value="combat">Combat</Tabs.Tab>
+                      <Tabs.Tab value="dice">Dice</Tabs.Tab>
 
                       <Tabs.Tab value="settings">Settings</Tabs.Tab>
                     </Tabs.List>
@@ -987,10 +1012,15 @@ export function CampaignDashboard({
                     </Tabs.Panel>
 
                     {/* =========================
-                    COMBAT TAB
+                    DICE TAB
                     ========================= */}
-                    <Tabs.Panel value="combat" h="100%">
-                      <CombatTracker />
+                    <Tabs.Panel value="dice" h="100%">
+                      <DiceRoller
+                        entities={rollableEntities}
+                        history={campaign.rollHistory ?? []}
+                        onRollRecorded={handleDiceRollRecorded}
+                        onClearHistory={handleClearDiceRollHistory}
+                      />
                     </Tabs.Panel>
 
                     {/* =========================

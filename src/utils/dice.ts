@@ -1,174 +1,103 @@
-// src/utils/dice.ts - Enhanced dice system with combat mechanics
+export const DICE_TYPES = [4, 6, 8, 10, 12, 20, 100] as const;
+export const MAX_DICE_COUNT = 50;
+export const MAX_ROLL_HISTORY = 100;
 
-import { generateId } from "./assets";
+export type DiceType = (typeof DICE_TYPES)[number];
+export type DiceRollMode = "normal" | "advantage" | "disadvantage";
 
 export interface DiceRollResult {
   id: string;
-  type: string; // e.g., "d20", "d6"
+  dieType: number;
   count: number;
   rolls: number[];
   modifier: number;
-  isCritSuccess: boolean;
-  isCritFailure: boolean;
-  rawTotal: number; // sum of dice only
-  total: number; // raw + modifier
-  timestamp: number;
-}
-
-export interface CombatRoll {
-  id: string;
-  type: string;
-  count: number;
-  rolls: number[];
-  modifier: number;
-  isCritSuccess: boolean;
-  isCritFailure: boolean;
+  mode: DiceRollMode;
+  keptRoll?: number;
   rawTotal: number;
   total: number;
+  isCritSuccess: boolean;
+  isCritFailure: boolean;
   timestamp: number;
-  targetAc?: number;
-  attackBonus?: number;
-  dc?: number; // Difficulty Class for saving throws
-  hit?: boolean;
-  passed?: boolean; // For ability checks/saves
-  damageType?: string;
-  damageTaken?: number;
+  entityId?: string;
+  entityName?: string;
+  entityType?: string;
 }
 
-export const rollDice = (max: number = 6): number => {
-  return Math.floor(Math.random() * max) + 1;
-};
+export interface DiceRollOptions {
+  dieType: number;
+  count: number;
+  modifier?: number;
+  mode?: DiceRollMode;
+}
 
-export const DICE_TYPES = ["4", "6", "8", "10", "12", "20", "100"];
+let rollIdSequence = 0;
 
-export const rollMultipleDice = (
-  type: string,
-  count: number,
-  modifier?: number,
-): DiceRollResult => {
-  const rolls = Array.from({ length: count }, () =>
-    rollDice(parseInt(type, 10)),
-  );
-
-  let rawTotal = rolls.reduce((sum, roll) => sum + roll, 0);
-
-  // Critical mechanics for d20 only
-  let isCritSuccess = false;
-  let isCritFailure = false;
-
-  if (count === 1 && parseInt(type, 10) === 20) {
-    const firstRoll = rolls[0];
-    if (firstRoll === 20) isCritSuccess = true;
-    if (firstRoll === 1) isCritFailure = true;
+function createRollId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
   }
 
-  const modifierValue =
-    typeof modifier === "number" ? modifier : parseInt(modifier || "0", 10);
-  const total = rawTotal + modifierValue;
+  rollIdSequence += 1;
+  return `roll-${Date.now()}-${rollIdSequence}`;
+}
+
+export function rollDice(sides = 6): number {
+  if (!Number.isInteger(sides) || sides < 2) {
+    throw new RangeError("A die must have an integer number of sides greater than 1.");
+  }
+
+  return Math.floor(Math.random() * sides) + 1;
+}
+
+export function rollMultipleDice({
+  dieType,
+  count,
+  modifier = 0,
+  mode = "normal",
+}: DiceRollOptions): DiceRollResult {
+  if (!Number.isInteger(dieType) || dieType < 2) {
+    throw new RangeError("Die type must be an integer greater than 1.");
+  }
+  if (!Number.isInteger(count) || count < 1 || count > MAX_DICE_COUNT) {
+    throw new RangeError(`Dice count must be between 1 and ${MAX_DICE_COUNT}.`);
+  }
+  if (!Number.isSafeInteger(modifier)) {
+    throw new RangeError("Modifier must be a safe integer.");
+  }
+  if (mode === "advantage" || mode === "disadvantage") {
+    if (dieType !== 20 || count !== 1) {
+      throw new RangeError(
+        "Advantage and disadvantage apply to a single d20 roll.",
+      );
+    }
+  } else if (mode !== "normal") {
+    throw new RangeError("Unknown d20 roll mode.");
+  }
+
+  const rollCount = mode === "normal" ? count : 2;
+  const rolls = Array.from({ length: rollCount }, () => rollDice(dieType));
+  const keptRoll =
+    mode === "advantage"
+      ? Math.max(...rolls)
+      : mode === "disadvantage"
+        ? Math.min(...rolls)
+        : undefined;
+  const rawTotal =
+    keptRoll ?? rolls.reduce((sum, roll) => sum + roll, 0);
+  const naturalD20 = keptRoll ?? (rolls.length === 1 ? rolls[0] : undefined);
 
   return {
-    id: generateId(),
-    type,
+    id: createRollId(),
+    dieType,
     count,
     rolls,
-    modifier: modifierValue,
-    isCritSuccess,
-    isCritFailure,
+    modifier,
+    mode,
+    keptRoll,
     rawTotal,
-    total,
+    total: rawTotal + modifier,
+    isCritSuccess: dieType === 20 && naturalD20 === 20,
+    isCritFailure: dieType === 20 && naturalD20 === 1,
     timestamp: Date.now(),
   };
-};
-
-export const rollAttack = (
-  targetAc: number,
-  attackBonus: number,
-  damageDice?: string,
-  damageCount?: number,
-  damageType?: string,
-): CombatRoll => {
-  const d20Result = rollMultipleDice("20", 1, attackBonus);
-
-  let hit = false;
-  if (d20Result.rawTotal + attackBonus >= targetAc) {
-    hit = true;
-  }
-
-  // Calculate damage on hit
-  let damageTaken = undefined;
-  if (hit && damageDice) {
-    const damageRoll = rollMultipleDice(damageDice, damageCount || 1, 0);
-    damageTaken = damageRoll.total;
-  }
-
-  return {
-    ...d20Result,
-    targetAc,
-    attackBonus,
-    hit,
-    damageType,
-    damageTaken,
-  };
-};
-
-export const rollSavingThrow = (
-  dc: number,
-  abilityModifier: number,
-  damageDice?: string,
-  damageCount?: number,
-  damageType?: string,
-): CombatRoll => {
-  const result = rollMultipleDice("20", 1, abilityModifier);
-
-  let passed = false;
-  if (result.rawTotal + abilityModifier >= dc) {
-    passed = true;
-  }
-
-  // Calculate damage on failure (or success for advantage situations)
-  let damageTaken = undefined;
-  if (!passed && damageDice) {
-    const damageRoll = rollMultipleDice(damageDice, damageCount || 1, 0);
-    damageTaken = damageRoll.total;
-  }
-
-  return {
-    ...result,
-    dc,
-    passed,
-    damageType,
-    damageTaken,
-  };
-};
-
-export const getRollColor = (result: DiceRollResult): string => {
-  if (result.isCritSuccess) return "#00ff00"; // Green for natural 20
-  if (result.isCritFailure) return "#ff0000"; // Red for natural 1
-  return result.total >= 10 ? "#4a90d9" : "#888"; // Blue for good, gray for low
-};
-
-export const formatRollResult = (result: DiceRollResult): string => {
-  let display = `${result.count}D${result.type}`;
-
-  if (result.rolls.length > 1) {
-    display += ` = ${result.rolls.join(" + ")}`;
-  } else {
-    display += ` = ${result.rolls[0]}`;
-  }
-
-  const modDisplay =
-    result.modifier !== 0
-      ? result.modifier > 0
-        ? `+ ${result.modifier}`
-        : ` - ${Math.abs(result.modifier)}`
-      : "";
-
-  if (result.isCritSuccess) {
-    return `⚡ CRIT! ${display} ${modDisplay} = ${result.total}`;
-  }
-  if (result.isCritFailure) {
-    return `💀 MISS! ${display} ${modDisplay} = ${result.total}`;
-  }
-
-  return `${display} ${modDisplay} = ${result.total}`;
-};
+}
