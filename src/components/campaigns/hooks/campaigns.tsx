@@ -13,6 +13,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { notifications } from "@mantine/notifications";
 
 import { useSettings } from "./settings";
+import { normalizeCampaign } from "@/utils/campaigns";
 
 export function useCampaigns() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -63,7 +64,7 @@ export function useCampaigns() {
               baseDir: BaseDirectory.AppData,
             });
 
-            const campaignData: Campaign = JSON.parse(content);
+            const campaignData = normalizeCampaign(JSON.parse(content));
             loadedCampaigns.push(campaignData);
           }
         }
