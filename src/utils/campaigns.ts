@@ -1,6 +1,6 @@
 import type { AbilityScores, Actor, ActorBase, Campaign } from "@/types/campaigns";
 
-export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 3;
+export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 5;
 
 const DEFAULT_ABILITY_SCORES: AbilityScores = {
   strength: 10,
@@ -98,10 +98,6 @@ export function deleteCampaignActor(
   return {
     ...campaign,
     actors: campaign.actors.filter((actor) => actor.id !== actorId),
-    parties: campaign.parties.map((party) => ({
-      ...party,
-      actorIds: party.actorIds.filter((partyActorId) => partyActorId !== actorId),
-    })),
     notes: campaign.notes.map((note) =>
       note.actorId === actorId ? { ...note, actorId: undefined } : note,
     ),
@@ -123,7 +119,7 @@ export function normalizeCampaign(value: unknown): Campaign {
     throw new TypeError("Campaign scenes must be an array of scene records.");
   }
 
-  const schemaVersion = value.schemaVersion ?? 0;
+  const schemaVersion = value.schemaVersion;
   if (typeof schemaVersion !== "number" || !Number.isInteger(schemaVersion)) {
     throw new TypeError("Campaign schemaVersion must be an integer.");
   }
@@ -135,6 +131,16 @@ export function normalizeCampaign(value: unknown): Campaign {
       `Campaign schema version ${schemaVersion} is newer than supported version ${CURRENT_CAMPAIGN_SCHEMA_VERSION}.`,
     );
   }
+  if (schemaVersion < CURRENT_CAMPAIGN_SCHEMA_VERSION) {
+    throw new Error(
+      `Campaign schema version ${schemaVersion} is older than supported version ${CURRENT_CAMPAIGN_SCHEMA_VERSION}.`,
+    );
+  }
+
+  const sessions = readRecordArray<Campaign["sessions"][number]>(
+    value,
+    "sessions",
+  );
 
   return {
     ...value,
@@ -145,9 +151,8 @@ export function normalizeCampaign(value: unknown): Campaign {
     actors: readRecordArray<Campaign["actors"][number]>(value, "actors").map(
       normalizeActor,
     ),
-    parties: readRecordArray<Campaign["parties"][number]>(value, "parties"),
     spells: readRecordArray<Campaign["spells"][number]>(value, "spells"),
-    sessions: readRecordArray<Campaign["sessions"][number]>(value, "sessions"),
+    sessions,
     notes: readRecordArray<Campaign["notes"][number]>(value, "notes"),
     rollHistory: readRecordArray<Campaign["rollHistory"][number]>(
       value,

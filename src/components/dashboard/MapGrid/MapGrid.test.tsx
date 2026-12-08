@@ -54,7 +54,6 @@ const token: Token = {
   imageUrl: "/test-token.png",
   row: 0,
   col: 0,
-  allowDuplicates: true,
 };
 
 interface RenderMapGridOptions {

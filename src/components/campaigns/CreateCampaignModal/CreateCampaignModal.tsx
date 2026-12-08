@@ -1,14 +1,9 @@
 import { useState } from "react";
-import {
-  writeTextFile,
-  mkdir,
-  BaseDirectory,
-  exists,
-} from "@tauri-apps/plugin-fs";
 
 import { useForm } from "@mantine/form";
 import { Campaign } from "@/types/campaigns";
 import { CURRENT_CAMPAIGN_SCHEMA_VERSION } from "@/utils/campaigns";
+import { campaignStorage } from "@/utils/campaignStorage";
 import { Button, SimpleGrid, Textarea, TextInput } from "@mantine/core";
 
 interface CreateCampaignModalProps {
@@ -46,17 +41,7 @@ export function CreateCampaignModal({
 
     setIsSaving(true);
     try {
-      const dirExists = await exists("campaigns", {
-        baseDir: BaseDirectory.AppData,
-      });
-      if (!dirExists) {
-        await mkdir("campaigns", {
-          baseDir: BaseDirectory.AppData,
-          recursive: true,
-        });
-      }
-
-      const id = `campaign_${Date.now()}`;
+      const id = `campaign_${crypto.randomUUID()}`;
       const now = new Date().toISOString();
 
       const newCampaign: Campaign = {
@@ -68,49 +53,20 @@ export function CreateCampaignModal({
         activeSceneId: "",
         scenes: [],
         actors: [],
-        parties: [],
         spells: [],
         sessions: [],
         notes: [],
         rollHistory: [],
       };
 
-      const campaignDir = `campaigns/${id}`;
-
-      if (!(await exists(campaignDir, { baseDir: BaseDirectory.AppData }))) {
-        await mkdir(campaignDir, {
-          baseDir: BaseDirectory.AppData,
-          recursive: true,
-        });
-      }
-
-      const assetsDir = `${campaignDir}/assets`;
-
-      await mkdir(`${campaignDir}/assets`, {
-        baseDir: BaseDirectory.AppData,
-        recursive: true,
-      });
-
-      await mkdir(`${assetsDir}/tokens`, {
-        baseDir: BaseDirectory.AppData,
-        recursive: true,
-      });
-
-      await mkdir(`${assetsDir}/maps`, {
-        baseDir: BaseDirectory.AppData,
-        recursive: true,
-      });
-
-      await writeTextFile(
-        `${campaignDir}/${id}.json`,
-        JSON.stringify(newCampaign, null, 2),
-        { baseDir: BaseDirectory.AppData },
-      );
+      await campaignStorage.save(newCampaign);
 
       onCampaignCreated(newCampaign);
     } catch (err) {
       console.error("Failed to create campaign:", err);
-      alert(`Error saving campaign: ${err}`);
+      alert(
+        `Error saving campaign: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setIsSaving(false);
     }

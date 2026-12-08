@@ -5,15 +5,13 @@ import {
   exists,
   mkdir,
   readDir,
-  readTextFile,
   remove,
-  writeTextFile,
 } from "@tauri-apps/plugin-fs";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { notifications } from "@mantine/notifications";
 
 import { useSettings } from "./settings";
-import { normalizeCampaign } from "@/utils/campaigns";
+import { campaignStorage } from "@/utils/campaignStorage";
 
 export function useCampaigns() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -24,11 +22,7 @@ export function useCampaigns() {
   const { updateSettings } = useSettings();
 
   async function saveCampaign(campaign: Campaign) {
-    const campaignFile = `campaigns/${campaign.id}/${campaign.id}.json`;
-
-    await writeTextFile(campaignFile, JSON.stringify(campaign, null, 2), {
-      baseDir: BaseDirectory.AppData,
-    });
+    await campaignStorage.save(campaign);
   }
 
   async function loadCampaigns(lastOpenedId?: string | null) {
@@ -52,20 +46,20 @@ export function useCampaigns() {
       const loadedCampaigns: Campaign[] = [];
 
       for (const entry of entries) {
-        if (entry.isDirectory) {
-          const campaignFile = `campaigns/${entry.name}/${entry.name}.json`;
-
-          const fileExists = await exists(campaignFile, {
-            baseDir: BaseDirectory.AppData,
-          });
-
-          if (fileExists) {
-            const content = await readTextFile(campaignFile, {
-              baseDir: BaseDirectory.AppData,
+        if (entry.isDirectory && entry.name) {
+          try {
+            const campaign = await campaignStorage.load(entry.name);
+            if (campaign) loadedCampaigns.push(campaign);
+          } catch (err) {
+            console.error(`Failed to load campaign "${entry.name}":`, err);
+            notifications.show({
+              title: "Campaign could not be loaded",
+              message:
+                err instanceof Error
+                  ? `${entry.name}: ${err.message}`
+                  : `${entry.name}: ${String(err)}`,
+              color: "red",
             });
-
-            const campaignData = normalizeCampaign(JSON.parse(content));
-            loadedCampaigns.push(campaignData);
           }
         }
       }
@@ -78,6 +72,11 @@ export function useCampaigns() {
       }
     } catch (err) {
       console.error("Failed to load campaigns:", err);
+      notifications.show({
+        title: "Campaigns could not be loaded",
+        message: err instanceof Error ? err.message : String(err),
+        color: "red",
+      });
     }
   }
 
@@ -119,17 +118,13 @@ export function useCampaigns() {
   }
 
   async function handleUpdateCampaign(updatedCampaign: Campaign) {
-    try {
-      await saveCampaign(updatedCampaign);
+    await saveCampaign(updatedCampaign);
 
-      setActiveCampaign(updatedCampaign);
+    setActiveCampaign(updatedCampaign);
 
-      setCampaigns((prev) =>
-        prev.map((c) => (c.id === updatedCampaign.id ? updatedCampaign : c)),
-      );
-    } catch (err) {
-      console.error("Failed to update campaign:", err);
-    }
+    setCampaigns((prev) =>
+      prev.map((c) => (c.id === updatedCampaign.id ? updatedCampaign : c)),
+    );
   }
 
   async function handleEditCampaign(updatedCampaign: Campaign) {
@@ -141,6 +136,11 @@ export function useCampaigns() {
       );
     } catch (err) {
       console.error("Failed to edit campaign:", err);
+      notifications.show({
+        title: "Campaign could not be saved",
+        message: err instanceof Error ? err.message : String(err),
+        color: "red",
+      });
     }
   }
 

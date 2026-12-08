@@ -42,7 +42,6 @@ interface CharacterManagerProps {
   onHoverActor: (actorId: string | null) => void;
   tokenImages: Token[];
   canPlaceOnScene: boolean;
-  placedActorIds: string[];
   onImportToken: () => Promise<Token | null>;
   onCreateActor: (actor: Actor, placeOnScene: boolean) => Promise<boolean>;
   onUpdateActor: (actor: Actor) => Promise<boolean>;
@@ -178,7 +177,6 @@ export default function CharacterManager({
   onHoverActor,
   tokenImages,
   canPlaceOnScene,
-  placedActorIds,
   onImportToken,
   onCreateActor,
   onUpdateActor,
@@ -675,22 +673,15 @@ export default function CharacterManager({
                       Delete
                     </Button>
                   </Group>
-                  {canPlaceOnScene &&
-                    !placedActorIds.includes(selectedActor.id) && (
-                      <Button
-                        size="xs"
-                        variant="light"
-                        onClick={() => void handlePlaceActor(selectedActor)}
-                      >
-                        Place token on current scene
-                      </Button>
-                    )}
-                  {canPlaceOnScene &&
-                    placedActorIds.includes(selectedActor.id) && (
-                      <Text size="xs" c="dimmed">
-                        Already placed on the current scene.
-                      </Text>
-                    )}
+                  {canPlaceOnScene && (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      onClick={() => void handlePlaceActor(selectedActor)}
+                    >
+                      Place token on current scene
+                    </Button>
+                  )}
                 </Stack>
               )}
             </Collapse>
