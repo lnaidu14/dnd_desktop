@@ -1,6 +1,6 @@
 import type { AbilityScores, Actor, ActorBase, Campaign } from "@/types/campaigns";
 
-export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 2;
+export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 3;
 
 const DEFAULT_ABILITY_SCORES: AbilityScores = {
   strength: 10,
@@ -31,7 +31,10 @@ function normalizeActor(actor: Actor): Actor {
   const common: ActorBase = {
     ...actor,
     abilityScores: actor.abilityScores ?? DEFAULT_ABILITY_SCORES,
-    hitPoints: actor.hitPoints ?? { current: 10, maximum: 10 },
+    hitPoints: {
+      ...(actor.hitPoints ?? { current: 10, maximum: 10 }),
+      temporary: actor.hitPoints?.temporary ?? 0,
+    },
     armorClass: actor.armorClass ?? 10,
     initiativeBonus: actor.initiativeBonus ?? 0,
     speed: actor.speed ?? 30,
@@ -60,6 +63,53 @@ function normalizeActor(actor: Actor): Actor {
   }
 
   return { ...actor, ...common, kind: "monster" };
+}
+
+export function updateCampaignActor(
+  campaign: Campaign,
+  updatedActor: Actor,
+): Campaign {
+  return {
+    ...campaign,
+    actors: campaign.actors.map((actor) =>
+      actor.id === updatedActor.id ? updatedActor : actor,
+    ),
+    scenes: campaign.scenes.map((scene) => ({
+      ...scene,
+      tokens: (scene.tokens ?? []).map((token) =>
+        token.actorId === updatedActor.id
+          ? {
+              ...token,
+              name: updatedActor.name,
+              imageUrl: updatedActor.imageUrl,
+              relativePath: updatedActor.tokenImagePath,
+              sourceId: updatedActor.tokenImagePath ?? updatedActor.id,
+            }
+          : token,
+      ),
+    })),
+  };
+}
+
+export function deleteCampaignActor(
+  campaign: Campaign,
+  actorId: string,
+): Campaign {
+  return {
+    ...campaign,
+    actors: campaign.actors.filter((actor) => actor.id !== actorId),
+    parties: campaign.parties.map((party) => ({
+      ...party,
+      actorIds: party.actorIds.filter((partyActorId) => partyActorId !== actorId),
+    })),
+    notes: campaign.notes.map((note) =>
+      note.actorId === actorId ? { ...note, actorId: undefined } : note,
+    ),
+    scenes: campaign.scenes.map((scene) => ({
+      ...scene,
+      tokens: (scene.tokens ?? []).filter((token) => token.actorId !== actorId),
+    })),
+  };
 }
 
 export function normalizeCampaign(value: unknown): Campaign {

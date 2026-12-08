@@ -24,6 +24,8 @@ function renderManager(
     placedActorIds: [],
     onImportToken: vi.fn().mockResolvedValue(null),
     onCreateActor: vi.fn().mockResolvedValue(true),
+    onUpdateActor: vi.fn().mockResolvedValue(true),
+    onDeleteActor: vi.fn().mockResolvedValue(true),
     onPlaceActor: vi.fn().mockResolvedValue(true),
     ...overrides,
   };
@@ -64,6 +66,11 @@ describe("CharacterManager", () => {
       screen.getByRole("textbox", { name: "Background" }),
       "Outlander",
     );
+    const temporaryHpInput = screen.getByRole("textbox", {
+      name: "Temporary HP",
+    });
+    await user.clear(temporaryHpInput);
+    await user.type(temporaryHpInput, "5");
     await user.type(screen.getByRole("textbox", { name: "Notes" }), "Scout");
 
     const savingThrows = screen.getByRole("combobox", {
@@ -98,7 +105,7 @@ describe("CharacterManager", () => {
           wisdom: 10,
           charisma: 10,
         },
-        hitPoints: { current: 10, maximum: 10 },
+        hitPoints: { current: 10, maximum: 10, temporary: 5 },
         armorClass: 10,
         speed: 30,
         initiativeBonus: 0,
@@ -147,7 +154,7 @@ describe("CharacterManager", () => {
         name: "Goblin",
         size: "Medium",
         challengeRating: "1/4",
-        hitPoints: { current: 10, maximum: 10 },
+        hitPoints: { current: 10, maximum: 10, temporary: 0 },
         armorClass: 10,
         speed: 30,
         initiativeBonus: 0,
@@ -289,5 +296,176 @@ describe("CharacterManager", () => {
     );
 
     expect(onPlaceActor).toHaveBeenCalledWith(character);
+  });
+
+  test("updates an existing actor without creating a duplicate", async () => {
+    const user = userEvent.setup();
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [{ id: "item-1", name: "Bow", quantity: 1 }],
+      spells: [],
+      conditions: [],
+    };
+    const props = renderManager({ actors: [character] });
+
+    await user.click(await screen.findByRole("button", { name: "Edit actor" }));
+    const nameInput = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(nameInput);
+    await user.type(nameInput, "Aria Moon");
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(props.onUpdateActor).toHaveBeenCalledOnce());
+    expect(props.onUpdateActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: character.id,
+        name: "Aria Moon",
+        inventory: character.inventory,
+        kind: "character",
+      }),
+    );
+    expect(props.onCreateActor).not.toHaveBeenCalled();
+  });
+
+  test("duplicates an actor with independent identity and fresh HP", async () => {
+    const user = userEvent.setup();
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      playerName: "Sam",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 12, maximum: 24, temporary: 5 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      imageUrl: "asset://aria.png",
+      tokenImagePath: "tokens/aria.png",
+      inventory: [{ id: "item-1", name: "Bow", quantity: 1 }],
+      spells: [{ spellId: "spell-1", prepared: true }],
+      conditions: [{ id: "condition-1", name: "Poisoned" }],
+    };
+    const props = renderManager({
+      actors: [character],
+      canPlaceOnScene: true,
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Duplicate actor" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Duplicate actor" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Current HP" }),
+    ).toHaveValue("24");
+    expect(
+      screen.getByRole("textbox", { name: "Temporary HP" }),
+    ).toHaveValue("0");
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Aria 2");
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: /Place token on the active scene/,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Create duplicate" }),
+    );
+
+    await waitFor(() => expect(props.onCreateActor).toHaveBeenCalledOnce());
+    const [duplicate, placeOnScene] = vi.mocked(props.onCreateActor).mock.calls[0];
+    expect(duplicate.id).not.toBe(character.id);
+    expect(duplicate).toMatchObject({
+      name: "Aria 2",
+      kind: "character",
+      hitPoints: { current: 24, maximum: 24, temporary: 0 },
+      imageUrl: character.imageUrl,
+      tokenImagePath: character.tokenImagePath,
+      spells: character.spells,
+      conditions: [],
+    });
+    if (duplicate.kind === "character") {
+      expect(duplicate.playerName).toBeUndefined();
+    }
+    expect(duplicate.inventory[0]).toMatchObject({
+      name: "Bow",
+      quantity: 1,
+    });
+    expect(duplicate.inventory[0].id).not.toBe(character.inventory[0].id);
+    expect(placeOnScene).toBe(true);
+  });
+
+  test("deletes the selected actor through the campaign handler", async () => {
+    const user = userEvent.setup();
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [],
+      spells: [],
+      conditions: [],
+    };
+    const props = renderManager({ actors: [character] });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Delete actor" }),
+    );
+
+    expect(props.onDeleteActor).toHaveBeenCalledWith(character);
+    expect(screen.queryByText("Ability scores")).not.toBeInTheDocument();
   });
 });

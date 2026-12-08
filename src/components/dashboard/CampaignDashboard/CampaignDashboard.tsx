@@ -14,6 +14,7 @@ import {
   getImageSize,
   deleteMapAsset,
 } from "@/utils/assets";
+import { deleteCampaignActor, updateCampaignActor } from "@/utils/campaigns";
 import { MapGrid } from "@/components/dashboard/MapGrid/MapGrid";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -425,6 +426,38 @@ export function CampaignDashboard({
     });
   }
 
+  async function handleUpdateActor(updatedActor: Actor) {
+    if (!campaign.actors.some((actor) => actor.id === updatedActor.id)) {
+      return false;
+    }
+
+    return saveAndEmit(updateCampaignActor(campaign, updatedActor));
+  }
+
+  async function handleDeleteActor(actor: Actor) {
+    const confirmed = await confirm(
+      `Delete ${actor.name}? All tokens linked to this actor will be removed from every scene.`,
+      {
+        title: "Delete Actor",
+        kind: "warning",
+      },
+    );
+
+    if (!confirmed) return false;
+
+    const saved = await saveAndEmit(deleteCampaignActor(campaign, actor.id));
+    if (saved) {
+      setSelectedTokenId(null);
+    } else {
+      notifications.show({
+        color: "red",
+        title: "Actor not deleted",
+        message: "The campaign could not be saved. Please try again.",
+      });
+    }
+    return saved;
+  }
+
   async function handlePlaceActor(actor: Actor) {
     if (!activeScene) return false;
     if (activeScene.tokens.some((token) => token.actorId === actor.id)) {
@@ -445,37 +478,6 @@ export function CampaignDashboard({
     };
 
     return saveAndEmit(updatedCampaign);
-  }
-
-  async function handleAssignActorToToken(
-    tokenId: string,
-    actorId: string | null,
-  ) {
-    if (!activeScene || !activeScene.tokens.some((token) => token.id === tokenId)) {
-      return false;
-    }
-
-    const updatedTokens = activeScene.tokens.map((token) =>
-      token.id === tokenId ? { ...token, actorId: actorId ?? undefined } : token,
-    );
-    const updatedCampaign: Campaign = {
-      ...campaign,
-      scenes: campaign.scenes.map((scene) =>
-        scene.id === activeScene.id
-          ? { ...scene, tokens: updatedTokens }
-          : scene,
-      ),
-    };
-
-    const saved = await saveAndEmit(updatedCampaign);
-    if (!saved) {
-      notifications.show({
-        color: "red",
-        title: "Token not updated",
-        message: "The campaign could not be saved. Please try again.",
-      });
-    }
-    return saved;
   }
 
   async function handleDiceRollRecorded(result: DiceRollResult) {
@@ -967,6 +969,8 @@ export function CampaignDashboard({
                           .filter((id): id is string => Boolean(id))}
                         onImportToken={handleImportToken}
                         onCreateActor={handleCreateActor}
+                        onUpdateActor={handleUpdateActor}
+                        onDeleteActor={handleDeleteActor}
                         onPlaceActor={handlePlaceActor}
                       />
                     </Tabs.Panel>
@@ -1046,7 +1050,6 @@ export function CampaignDashboard({
                   tokens={placedTokens}
                   actors={campaignActors}
                   onDeleteToken={handleDeleteToken}
-                  onAssignActor={handleAssignActorToToken}
                   selectedTokenId={selectedTokenId}
                   onSelectToken={setSelectedTokenId}
                   onMoveToken={handleMoveToken}

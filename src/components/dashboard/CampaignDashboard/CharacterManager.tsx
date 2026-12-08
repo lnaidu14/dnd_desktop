@@ -41,6 +41,8 @@ interface CharacterManagerProps {
   placedActorIds: string[];
   onImportToken: () => Promise<Token | null>;
   onCreateActor: (actor: Actor, placeOnScene: boolean) => Promise<boolean>;
+  onUpdateActor: (actor: Actor) => Promise<boolean>;
+  onDeleteActor: (actor: Actor) => Promise<boolean>;
   onPlaceActor: (actor: Actor) => Promise<boolean>;
 }
 
@@ -68,6 +70,8 @@ interface ActorFormValues {
   description: string;
   notes: string;
   tokenImageId: string | null;
+  tokenImageUrl: string | undefined;
+  tokenImagePath: string | undefined;
   placeOnScene: boolean;
 }
 
@@ -142,7 +146,7 @@ const initialValues: ActorFormValues = {
     wisdom: 10,
     charisma: 10,
   },
-  hitPoints: { current: 10, maximum: 10 },
+  hitPoints: { current: 10, maximum: 10, temporary: 0 },
   armorClass: 10,
   speed: 30,
   initiativeBonus: 0,
@@ -152,6 +156,8 @@ const initialValues: ActorFormValues = {
   description: "",
   notes: "",
   tokenImageId: null,
+  tokenImageUrl: undefined,
+  tokenImagePath: undefined,
   placeOnScene: false,
 };
 
@@ -167,9 +173,15 @@ export default function CharacterManager({
   placedActorIds,
   onImportToken,
   onCreateActor,
+  onUpdateActor,
+  onDeleteActor,
   onPlaceActor,
 }: CharacterManagerProps) {
-  const [createOpened, setCreateOpened] = useState(false);
+  const [formOpened, setFormOpened] = useState(false);
+  const [editingActorId, setEditingActorId] = useState<string | null>(null);
+  const [duplicatingActorId, setDuplicatingActorId] = useState<string | null>(
+    null,
+  );
   const [selectedActorId, setSelectedActorId] = useState<string | null>(
     actors[0]?.id ?? null,
   );
@@ -203,6 +215,10 @@ export default function CharacterManager({
             : "Current HP must be between 0 and maximum HP",
         maximum: (value) =>
           value >= 1 ? null : "Maximum HP must be at least 1",
+        temporary: (value) =>
+          value === undefined || (Number.isInteger(value) && value >= 0)
+            ? null
+            : "Temporary HP must be a non-negative whole number",
       },
     },
   });
@@ -231,8 +247,82 @@ export default function CharacterManager({
   );
 
   function closeForm() {
-    setCreateOpened(false);
+    setFormOpened(false);
+    setEditingActorId(null);
+    setDuplicatingActorId(null);
     form.reset();
+  }
+
+  function openCreateForm() {
+    setEditingActorId(null);
+    setDuplicatingActorId(null);
+    form.reset();
+    setFormOpened(true);
+  }
+
+  function openActorForm(actor: Actor, mode: "edit" | "duplicate") {
+    setEditingActorId(mode === "edit" ? actor.id : null);
+    setDuplicatingActorId(mode === "duplicate" ? actor.id : null);
+    form.setValues({
+      kind: actor.kind,
+      name: actor.name,
+      playerName:
+        mode === "duplicate"
+          ? ""
+          : actor.kind === "character"
+            ? actor.playerName ?? ""
+            : "",
+      race: actor.kind === "character" ? actor.race : "",
+      className: actor.kind === "character" ? actor.className : "",
+      level: actor.kind === "character" ? actor.level : 1,
+      background: actor.kind === "character" ? actor.background ?? "" : "",
+      alignment: actor.kind === "character" ? actor.alignment : "True Neutral",
+      role: actor.kind === "npc" ? actor.role ?? "" : "",
+      faction: actor.kind === "npc" ? actor.faction ?? "" : "",
+      size: actor.kind === "monster" ? actor.size ?? "Medium" : "Medium",
+      challengeRating:
+        actor.kind === "monster" ? actor.challengeRating ?? "" : "",
+      abilityScores: actor.abilityScores,
+      hitPoints:
+        mode === "duplicate"
+          ? {
+              ...actor.hitPoints,
+              current: actor.hitPoints.maximum,
+              temporary: 0,
+            }
+          : {
+              ...actor.hitPoints,
+              temporary: actor.hitPoints.temporary ?? 0,
+            },
+      armorClass: actor.armorClass,
+      speed: actor.speed,
+      initiativeBonus: actor.initiativeBonus,
+      proficiencyBonus: actor.proficiencyBonus,
+      savingThrows: actor.savingThrows,
+      skills: actor.skills,
+      description: actor.description ?? "",
+      notes: actor.notes ?? "",
+      tokenImageId:
+        availableTokenImages.find(
+          (token) =>
+            (token.relativePath &&
+              token.relativePath === actor.tokenImagePath) ||
+            (actor.imageUrl && token.imageUrl === actor.imageUrl),
+        )?.id ?? null,
+      tokenImageUrl: actor.imageUrl,
+      tokenImagePath: actor.tokenImagePath,
+      placeOnScene: false,
+    });
+    form.clearErrors();
+    setFormOpened(true);
+  }
+
+  function openEditForm(actor: Actor) {
+    openActorForm(actor, "edit");
+  }
+
+  function openDuplicateForm(actor: Actor) {
+    openActorForm(actor, "duplicate");
   }
 
   async function handleImportToken() {
@@ -244,6 +334,8 @@ export default function CharacterManager({
           imported,
         ]);
         form.setFieldValue("tokenImageId", imported.id);
+        form.setFieldValue("tokenImageUrl", imported.imageUrl);
+        form.setFieldValue("tokenImagePath", imported.relativePath);
       }
     } catch (error) {
       console.error("Failed to import actor token image:", error);
@@ -256,16 +348,19 @@ export default function CharacterManager({
   }
 
   async function handleSubmit(values: ActorFormValues) {
-    const tokenImage = availableTokenImages.find(
-      (token) => token.id === values.tokenImageId,
-    );
+    const existingActor = editingActorId
+      ? actors.find((actor) => actor.id === editingActorId)
+      : undefined;
+    const sourceActor = duplicatingActorId
+      ? actors.find((actor) => actor.id === duplicatingActorId)
+      : undefined;
     const commonFields = {
-      id: crypto.randomUUID(),
+      id: existingActor?.id ?? crypto.randomUUID(),
       name: values.name.trim(),
       description: values.description.trim() || undefined,
       notes: values.notes.trim() || undefined,
-      imageUrl: tokenImage?.imageUrl,
-      tokenImagePath: tokenImage?.relativePath,
+      imageUrl: values.tokenImageUrl,
+      tokenImagePath: values.tokenImagePath,
       abilityScores: values.abilityScores,
       hitPoints: values.hitPoints,
       armorClass: values.armorClass,
@@ -274,9 +369,16 @@ export default function CharacterManager({
       proficiencyBonus: values.proficiencyBonus,
       savingThrows: values.savingThrows,
       skills: values.skills,
-      inventory: [],
-      spells: [],
-      conditions: [],
+      inventory: existingActor
+        ? existingActor.inventory
+        : (sourceActor?.inventory ?? []).map((item) => ({
+            ...item,
+            id: crypto.randomUUID(),
+          })),
+      spells: existingActor
+        ? existingActor.spells
+        : (sourceActor?.spells ?? []).map((spell) => ({ ...spell })),
+      conditions: existingActor ? existingActor.conditions : [],
     };
 
     const actor: Actor =
@@ -306,24 +408,46 @@ export default function CharacterManager({
             } satisfies Monster);
 
     try {
-      const saved = await onCreateActor(actor, values.placeOnScene);
+      const saved = existingActor
+        ? await onUpdateActor(actor)
+        : await onCreateActor(actor, values.placeOnScene);
       if (!saved) {
         notifications.show({
           color: "red",
-          title: "Actor not saved",
+          title: existingActor ? "Actor not updated" : "Actor not saved",
           message: "The campaign could not be saved. Please try again.",
         });
         return;
       }
 
       setSelectedActorId(actor.id);
-      setCreateOpened(false);
+      setFormOpened(false);
+      setEditingActorId(null);
+      setDuplicatingActorId(null);
       form.reset();
     } catch (error) {
-      console.error("Failed to create actor:", error);
+      console.error(
+        existingActor ? "Failed to update actor:" : "Failed to create actor:",
+        error,
+      );
       notifications.show({
         color: "red",
-        title: "Actor not saved",
+        title: existingActor ? "Actor not updated" : "Actor not saved",
+        message: "The campaign could not be saved. Please try again.",
+      });
+    }
+  }
+
+  async function handleDeleteActor(actor: Actor) {
+    try {
+      if (await onDeleteActor(actor)) {
+        setSelectedActorId(null);
+      }
+    } catch (error) {
+      console.error("Failed to delete actor:", error);
+      notifications.show({
+        color: "red",
+        title: "Actor not deleted",
         message: "The campaign could not be saved. Please try again.",
       });
     }
@@ -354,10 +478,7 @@ export default function CharacterManager({
       <Stack h="100%" p="sm" gap="sm">
         <Button
           size="sm"
-          onClick={() => {
-            form.reset();
-            setCreateOpened(true);
-          }}
+          onClick={openCreateForm}
         >
           New actor
         </Button>
@@ -439,6 +560,9 @@ export default function CharacterManager({
                     <Text size="sm">
                       HP: {selectedActor.hitPoints.current}/
                       {selectedActor.hitPoints.maximum}
+                      {selectedActor.hitPoints.temporary
+                        ? ` (+${selectedActor.hitPoints.temporary})`
+                        : ""}
                     </Text>
                     <Text size="sm">AC: {selectedActor.armorClass}</Text>
                     <Text size="sm">Speed: {selectedActor.speed} ft.</Text>
@@ -483,6 +607,33 @@ export default function CharacterManager({
                       <strong>Notes:</strong> {selectedActor.notes}
                     </Text>
                   )}
+                  <Group grow gap={4} wrap="nowrap">
+                    <Button
+                      size="xs"
+                      variant="default"
+                      aria-label="Edit actor"
+                      onClick={() => openEditForm(selectedActor)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      aria-label="Duplicate actor"
+                      onClick={() => openDuplicateForm(selectedActor)}
+                    >
+                      Duplicate
+                    </Button>
+                    <Button
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      aria-label="Delete actor"
+                      onClick={() => void handleDeleteActor(selectedActor)}
+                    >
+                      Delete
+                    </Button>
+                  </Group>
                   {canPlaceOnScene &&
                     !placedActorIds.includes(selectedActor.id) && (
                       <Button
@@ -507,9 +658,15 @@ export default function CharacterManager({
       </Stack>
 
       <Modal
-        opened={createOpened}
+        opened={formOpened}
         onClose={closeForm}
-        title="Create actor"
+        title={
+          editingActorId
+            ? "Edit actor"
+            : duplicatingActorId
+              ? "Duplicate actor"
+              : "Create actor"
+        }
         size="lg"
         centered
       >
@@ -520,6 +677,7 @@ export default function CharacterManager({
                 label="Type"
                 data={KIND_OPTIONS}
                 value={form.values.kind}
+                disabled={Boolean(editingActorId)}
                 onChange={(value) => {
                   if (value === "character" || value === "npc" || value === "monster") {
                     form.setFieldValue("kind", value);
@@ -655,6 +813,19 @@ export default function CharacterManager({
                   }
                 />
                 <NumberInput
+                  label="Temporary HP"
+                  min={0}
+                  allowDecimal={false}
+                  value={form.values.hitPoints.temporary ?? 0}
+                  error={form.errors["hitPoints.temporary"]}
+                  onChange={(value) =>
+                    form.setFieldValue("hitPoints", {
+                      ...form.values.hitPoints,
+                      temporary: Number(value),
+                    })
+                  }
+                />
+                <NumberInput
                   label="Armor class"
                   min={0}
                   allowDecimal={false}
@@ -730,9 +901,17 @@ export default function CharacterManager({
                   searchable
                   clearable
                   value={form.values.tokenImageId}
-                  onChange={(value) =>
-                    form.setFieldValue("tokenImageId", value)
-                  }
+                  onChange={(value) => {
+                    const selected = availableTokenImages.find(
+                      (token) => token.id === value,
+                    );
+                    form.setFieldValue("tokenImageId", value);
+                    form.setFieldValue("tokenImageUrl", selected?.imageUrl);
+                    form.setFieldValue(
+                      "tokenImagePath",
+                      selected?.relativePath,
+                    );
+                  }}
                   style={{ flex: 1 }}
                 />
                 <Button
@@ -743,32 +922,34 @@ export default function CharacterManager({
                   Import image
                 </Button>
               </Group>
-              {selectedTokenImage?.imageUrl && (
+              {form.values.tokenImageUrl && (
                 <Image
-                  src={selectedTokenImage.imageUrl}
-                  alt={`${selectedTokenImage.name} token preview`}
+                  src={form.values.tokenImageUrl}
+                  alt={`${selectedTokenImage?.name ?? "Actor"} token preview`}
                   w={72}
                   h={72}
                   radius="sm"
                   fit="cover"
                 />
               )}
-              <Checkbox
-                label="Place token on the active scene"
-                description={
-                  canPlaceOnScene
-                    ? "The actor will also be placed in the first available grid cell."
-                    : "Select a scene with a map before placing a token."
-                }
-                disabled={!canPlaceOnScene}
-                checked={form.values.placeOnScene}
-                onChange={(event) =>
-                  form.setFieldValue(
-                    "placeOnScene",
-                    event.currentTarget.checked,
-                  )
-                }
-              />
+              {!editingActorId && (
+                <Checkbox
+                  label="Place token on the active scene"
+                  description={
+                    canPlaceOnScene
+                      ? "The actor will also be placed in the first available grid cell."
+                      : "Select a scene with a map before placing a token."
+                  }
+                  disabled={!canPlaceOnScene}
+                  checked={form.values.placeOnScene}
+                  onChange={(event) =>
+                    form.setFieldValue(
+                      "placeOnScene",
+                      event.currentTarget.checked,
+                    )
+                  }
+                />
+              )}
 
               <Textarea
                 label="Description"
@@ -780,7 +961,13 @@ export default function CharacterManager({
                 <Button variant="default" onClick={closeForm} type="button">
                   Cancel
                 </Button>
-                <Button type="submit">Save actor</Button>
+                <Button type="submit">
+                  {editingActorId
+                    ? "Save changes"
+                    : duplicatingActorId
+                      ? "Create duplicate"
+                      : "Save actor"}
+                </Button>
               </Group>
             </Stack>
           </ScrollArea.Autosize>
