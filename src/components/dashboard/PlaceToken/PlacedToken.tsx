@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useDraggable } from "@dnd-kit/react";
 import type { Actor, Token } from "@/types/campaigns";
 import { motion } from "motion/react";
@@ -8,7 +9,9 @@ interface PlacedTokenProps {
   actor?: Actor;
   isNew?: boolean;
   selected?: boolean;
+  highlighted?: boolean;
   onSelect?: () => void;
+  onActorHover?: (actorId: string | null) => void;
   visualOffset?: {
     x: number;
     y: number;
@@ -21,10 +24,13 @@ export function PlacedToken({
   actor,
   isNew = false,
   selected = false,
+  highlighted = false,
   onSelect,
+  onActorHover,
   visualOffset,
   onMovementAnimationComplete,
 }: PlacedTokenProps) {
+  const [isHovered, setIsHovered] = useState(false);
   const { ref, isDragging } = useDraggable({
     id: token.id,
     data: token,
@@ -38,9 +44,18 @@ export function PlacedToken({
         event.stopPropagation();
         onSelect?.();
       }}
+      onMouseEnter={() => {
+        setIsHovered(true);
+        onActorHover?.(actor?.id ?? null);
+      }}
+      onMouseLeave={() => {
+        setIsHovered(false);
+        onActorHover?.(null);
+      }}
       className={`placed-token relative h-full w-full cursor-grab rounded-full active:cursor-grabbing ${
         isNew ? "token-placement" : ""
       }`}
+      data-highlighted={highlighted ? "true" : undefined}
       animate={{
         x: visualOffset?.x ?? 0,
         y: visualOffset?.y ?? 0,
@@ -54,30 +69,33 @@ export function PlacedToken({
         boxShadow: selected
           ? "0 0 0 3px #228be6, 0 0 14px rgba(34, 139, 230, 0.8)"
           : undefined,
+        outline: highlighted ? "3px solid #facc15" : undefined,
+        outlineOffset: highlighted ? 2 : undefined,
       }}
       onAnimationComplete={onMovementAnimationComplete}
     >
-      {token.imageUrl ? (
-        <img
-          src={token.imageUrl}
-          alt={displayName}
-          draggable={false}
-          className="h-full w-full rounded-full object-cover"
-        />
-      ) : (
-        <div className="h-full w-full rounded-full bg-zinc-700" />
-      )}
-      <div className="token-label">
-        {actor && (
+      <div className="absolute inset-0 overflow-hidden rounded-full">
+        {token.imageUrl ? (
+          <img
+            src={token.imageUrl}
+            alt={displayName}
+            draggable={false}
+            className="h-full w-full rounded-full object-cover"
+          />
+        ) : (
+          <div className="h-full w-full rounded-full bg-zinc-700" />
+        )}
+      </div>
+      {isHovered && actor && (
+        <div className="token-label">
           <span className="token-label-hp">
             {actor.hitPoints.current}/{actor.hitPoints.maximum}
             {actor.hitPoints.temporary
               ? ` (+${actor.hitPoints.temporary})`
               : ""}
           </span>
-        )}
-        <span className="token-label-name">{displayName}</span>
-      </div>
+        </div>
+      )}
     </motion.div>
   );
 }

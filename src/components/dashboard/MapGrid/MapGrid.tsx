@@ -14,7 +14,6 @@ import { useEffect, useRef, useState } from "react";
 import { calculateMovementDistance } from "@/utils/movement";
 import { GridPosition } from "@/types/movement";
 import ModeToggle from "@/components/dashboard/ModeToggle/ModeToggle";
-import ActorSheetModal from "./ActorSheetModal";
 
 interface MapGridProps {
   rows: number;
@@ -24,6 +23,9 @@ interface MapGridProps {
   tokens: Token[];
   actors: Actor[];
   onDeleteToken: (tokenId: string) => void;
+  hoveredActorId: string | null;
+  onHoverActor: (actorId: string | null) => void;
+  onExamineActor: (actorId: string) => void;
 
   selectedTokenId: string | null;
   onSelectToken: (tokenId: string | null) => void;
@@ -39,6 +41,9 @@ export function MapGrid({
   tokens,
   actors,
   onDeleteToken,
+  hoveredActorId,
+  onHoverActor,
+  onExamineActor,
   selectedTokenId,
   onSelectToken,
   onMoveToken,
@@ -56,7 +61,6 @@ export function MapGrid({
   >({});
 
   const [toggleCombatMode, setToggleCombatMode] = useState(false);
-  const [examinedToken, setExaminedToken] = useState<Token | null>(null);
 
   const animationResolvers = useRef<Record<string, () => void>>({});
   const actorById = new Map(actors.map((actor) => [actor.id, actor]));
@@ -251,7 +255,6 @@ export function MapGrid({
   const distanceTravelled = calculateMovementDistance(movementPath);
 
   return (
-    <>
     <Flex
       w="100%"
       h="100%"
@@ -340,63 +343,67 @@ export function MapGrid({
                 >
                   {tokens
                     .filter((token) => token.row === row && token.col === col)
+                    .map((token) => {
+                      const actor = token.actorId
+                        ? actorById.get(token.actorId)
+                        : undefined;
 
-                    .map((token) => (
-                      <Menu key={token.id} shadow="md" width={200}>
-                        <Menu.ContextMenu>
-                          <Box
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                            }}
-                          >
-                            <PlacedToken
-                              token={token}
-                              actor={
-                                token.actorId
-                                  ? actorById.get(token.actorId)
-                                  : undefined
-                              }
-                              selected={selectedTokenId === token.id}
-                              onSelect={() => handleTokenClick(token.id)}
-                              visualOffset={visualTokenOffsets[token.id]}
-                              onMovementAnimationComplete={() => {
-                                const resolve =
-                                  animationResolvers.current[token.id];
-
-                                if (resolve) {
-                                  delete animationResolvers.current[token.id];
-                                  resolve();
-                                }
+                      return (
+                        <Menu key={token.id} shadow="md" width={200}>
+                          <Menu.ContextMenu>
+                            <Box
+                              style={{
+                                width: "100%",
+                                height: "100%",
                               }}
-                            />
-                          </Box>
-                        </Menu.ContextMenu>
+                            >
+                              <PlacedToken
+                                token={token}
+                                actor={actor}
+                                selected={selectedTokenId === token.id}
+                                highlighted={
+                                  Boolean(actor) &&
+                                  hoveredActorId === actor?.id
+                                }
+                                onActorHover={onHoverActor}
+                                onSelect={() => handleTokenClick(token.id)}
+                                visualOffset={visualTokenOffsets[token.id]}
+                                onMovementAnimationComplete={() => {
+                                  const resolve =
+                                    animationResolvers.current[token.id];
 
-                        <Menu.Dropdown>
-                          <Menu.Label>
-                            {token.actorId && actorById.has(token.actorId)
-                              ? actorById.get(token.actorId)?.name
-                              : token.name}
-                          </Menu.Label>
+                                  if (resolve) {
+                                    delete animationResolvers.current[token.id];
+                                    resolve();
+                                  }
+                                }}
+                              />
+                            </Box>
+                          </Menu.ContextMenu>
 
-                          <Menu.Item
-                            leftSection={<Search />}
-                            onClick={() => setExaminedToken(token)}
-                          >
-                            Examine
-                          </Menu.Item>
+                          <Menu.Dropdown>
+                            <Menu.Label>{actor?.name ?? token.name}</Menu.Label>
 
-                          <Menu.Item
-                            color="red"
-                            leftSection={<TrashIcon />}
-                            onClick={() => onDeleteToken(token.id)}
-                          >
-                            Delete token
-                          </Menu.Item>
-                        </Menu.Dropdown>
-                      </Menu>
-                    ))}
+                            {actor && (
+                              <Menu.Item
+                                leftSection={<Search />}
+                                onClick={() => onExamineActor(actor.id)}
+                              >
+                                Examine
+                              </Menu.Item>
+                            )}
+
+                            <Menu.Item
+                              color="red"
+                              leftSection={<TrashIcon />}
+                              onClick={() => onDeleteToken(token.id)}
+                            >
+                              Delete token
+                            </Menu.Item>
+                          </Menu.Dropdown>
+                        </Menu>
+                      );
+                    })}
                 </GridCell>
               );
             }),
@@ -404,16 +411,5 @@ export function MapGrid({
         </Box>
       </Box>
     </Flex>
-    <ActorSheetModal
-      opened={examinedToken !== null}
-      onClose={() => setExaminedToken(null)}
-      token={examinedToken}
-      actor={
-        examinedToken?.actorId
-          ? actorById.get(examinedToken.actorId) ?? null
-          : null
-      }
-    />
-    </>
   );
 }

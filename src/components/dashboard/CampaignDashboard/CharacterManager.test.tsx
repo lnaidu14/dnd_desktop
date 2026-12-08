@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { vi } from "vitest";
+import { useState } from "react";
 import CharacterManager from "./CharacterManager";
 import type { Character, Token } from "@/types/campaigns";
 
@@ -19,6 +20,13 @@ function renderManager(
 ) {
   const props: React.ComponentProps<typeof CharacterManager> = {
     actors: [],
+    selectedActorId:
+      overrides.selectedActorId !== undefined
+        ? overrides.selectedActorId
+        : overrides.actors?.[0]?.id ?? null,
+    onSelectActor: vi.fn(),
+    hoveredActorId: null,
+    onHoverActor: vi.fn(),
     tokenImages: [],
     canPlaceOnScene: false,
     placedActorIds: [],
@@ -30,9 +38,34 @@ function renderManager(
     ...overrides,
   };
 
+  function TestCharacterManager() {
+    const [selectedActorId, setSelectedActorId] = useState(
+      props.selectedActorId,
+    );
+    const [hoveredActorId, setHoveredActorId] = useState(
+      props.hoveredActorId,
+    );
+
+    return (
+      <CharacterManager
+        {...props}
+        selectedActorId={selectedActorId}
+        onSelectActor={(actorId) => {
+          props.onSelectActor(actorId);
+          setSelectedActorId(actorId);
+        }}
+        hoveredActorId={hoveredActorId}
+        onHoverActor={(actorId) => {
+          props.onHoverActor(actorId);
+          setHoveredActorId(actorId);
+        }}
+      />
+    );
+  }
+
   render(
     <MantineProvider>
-      <CharacterManager {...props} />
+      <TestCharacterManager />
     </MantineProvider>,
   );
   return props;
@@ -467,5 +500,91 @@ describe("CharacterManager", () => {
 
     expect(props.onDeleteActor).toHaveBeenCalledWith(character);
     expect(screen.queryByText("Ability scores")).not.toBeInTheDocument();
+  });
+
+  test("highlights a hovered actor entry and reports its actor id", async () => {
+    const user = userEvent.setup();
+    const actor: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [],
+      spells: [],
+      conditions: [],
+    };
+    const props = renderManager({ actors: [actor] });
+    const actorEntry = screen.getByRole("button", { name: /Aria/ });
+
+    await user.hover(actorEntry);
+
+    expect(actorEntry).toHaveAttribute("data-actor-highlighted", "true");
+    expect(actorEntry).toHaveStyle({
+      boxShadow: "inset 0 0 0 2px var(--mantine-color-yellow-5)",
+    });
+    expect(props.onHoverActor).toHaveBeenLastCalledWith(actor.id);
+
+    await user.unhover(actorEntry);
+
+    expect(actorEntry).not.toHaveAttribute("data-actor-highlighted");
+    expect(props.onHoverActor).toHaveBeenLastCalledWith(null);
+  });
+
+  test("opens the selected actor details when an actor entry is clicked", async () => {
+    const user = userEvent.setup();
+    const actor: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [],
+      spells: [],
+      conditions: [],
+    };
+    const props = renderManager({
+      actors: [actor],
+      selectedActorId: null,
+    });
+
+    await user.click(screen.getByRole("button", { name: /Aria/ }));
+
+    expect(props.onSelectActor).toHaveBeenCalledWith(actor.id);
+    expect(screen.getByText("Ability scores")).toBeInTheDocument();
   });
 });

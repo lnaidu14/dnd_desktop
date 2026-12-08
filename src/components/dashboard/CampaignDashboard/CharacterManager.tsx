@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -36,6 +36,10 @@ import type {
 
 interface CharacterManagerProps {
   actors: Actor[];
+  selectedActorId: string | null;
+  onSelectActor: (actorId: string | null) => void;
+  hoveredActorId: string | null;
+  onHoverActor: (actorId: string | null) => void;
   tokenImages: Token[];
   canPlaceOnScene: boolean;
   placedActorIds: string[];
@@ -168,6 +172,10 @@ const skillNames = new Set(SKILL_OPTIONS.map(({ value }) => value));
 
 export default function CharacterManager({
   actors,
+  selectedActorId,
+  onSelectActor,
+  hoveredActorId,
+  onHoverActor,
   tokenImages,
   canPlaceOnScene,
   placedActorIds,
@@ -182,13 +190,11 @@ export default function CharacterManager({
   const [duplicatingActorId, setDuplicatingActorId] = useState<string | null>(
     null,
   );
-  const [selectedActorId, setSelectedActorId] = useState<string | null>(
-    actors[0]?.id ?? null,
-  );
   const [search, setSearch] = useState("");
   const [recentlyImportedImages, setRecentlyImportedImages] = useState<Token[]>(
     [],
   );
+  const selectedActorDetailsRef = useRef<HTMLDivElement>(null);
 
   const form = useForm<ActorFormValues>({
     mode: "controlled",
@@ -228,14 +234,33 @@ export default function CharacterManager({
       selectedActorId &&
       !actors.some((actor) => actor.id === selectedActorId)
     ) {
-      setSelectedActorId(actors[0]?.id ?? null);
+      onSelectActor(actors[0]?.id ?? null);
     }
-  }, [actors, selectedActorId]);
+  }, [actors, onSelectActor, selectedActorId]);
 
   const selectedActor = actors.find((actor) => actor.id === selectedActorId);
   const filteredActors = actors.filter((actor) =>
     `${actor.name} ${actor.kind}`.toLowerCase().includes(search.toLowerCase()),
   );
+
+  useEffect(() => {
+    if (!selectedActor) return;
+    if (
+      !`${selectedActor.name} ${selectedActor.kind}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+    ) {
+      setSearch("");
+    }
+  }, [search, selectedActor]);
+
+  useEffect(() => {
+    const details = selectedActorDetailsRef.current;
+    if (details && typeof details.scrollIntoView === "function") {
+      details.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [selectedActorId]);
+
   const availableTokenImages = [
     ...tokenImages,
     ...recentlyImportedImages.filter(
@@ -420,7 +445,7 @@ export default function CharacterManager({
         return;
       }
 
-      setSelectedActorId(actor.id);
+      onSelectActor(actor.id);
       setFormOpened(false);
       setEditingActorId(null);
       setDuplicatingActorId(null);
@@ -441,7 +466,7 @@ export default function CharacterManager({
   async function handleDeleteActor(actor: Actor) {
     try {
       if (await onDeleteActor(actor)) {
-        setSelectedActorId(null);
+        onSelectActor(null);
       }
     } catch (error) {
       console.error("Failed to delete actor:", error);
@@ -505,9 +530,20 @@ export default function CharacterManager({
                   <Button
                     key={actor.id}
                     variant={actor.id === selectedActorId ? "light" : "default"}
+                    data-actor-highlighted={
+                      hoveredActorId === actor.id ? "true" : undefined
+                    }
+                    style={{
+                      boxShadow:
+                        hoveredActorId === actor.id
+                          ? "inset 0 0 0 2px var(--mantine-color-yellow-5)"
+                          : undefined,
+                    }}
+                    onMouseEnter={() => onHoverActor(actor.id)}
+                    onMouseLeave={() => onHoverActor(null)}
                     onClick={() =>
-                      setSelectedActorId((current) =>
-                        current === actor.id ? null : actor.id,
+                      onSelectActor(
+                        selectedActorId === actor.id ? null : actor.id,
                       )
                     }
                     fullWidth
@@ -523,7 +559,7 @@ export default function CharacterManager({
             )}
             <Collapse expanded={Boolean(selectedActor)}>
               {selectedActor && (
-                <Stack gap="xs" pt="xs">
+                <Stack ref={selectedActorDetailsRef} gap="xs" pt="xs">
                   <Group align="flex-start" wrap="nowrap">
                     {selectedActor.imageUrl && (
                       <Image

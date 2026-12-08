@@ -95,6 +95,10 @@ export function CampaignDashboard({
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [activeMapUrl, setActiveMapUrl] = useState<string | null>(null);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
+  const [selectedActorId, setSelectedActorId] = useState<string | null>(
+    campaign.actors[0]?.id ?? null,
+  );
+  const [hoveredActorId, setHoveredActorId] = useState<string | null>(null);
 
   const defaultTokens: Token[] = [
     {
@@ -448,6 +452,12 @@ export function CampaignDashboard({
     const saved = await saveAndEmit(deleteCampaignActor(campaign, actor.id));
     if (saved) {
       setSelectedTokenId(null);
+      setSelectedActorId((selectedId) =>
+        selectedId === actor.id ? null : selectedId,
+      );
+      setHoveredActorId((hoveredId) =>
+        hoveredId === actor.id ? null : hoveredId,
+      );
     } else {
       notifications.show({
         color: "red",
@@ -456,6 +466,14 @@ export function CampaignDashboard({
       });
     }
     return saved;
+  }
+
+  function handleExamineActor(actorId: string) {
+    if (!campaignActors.some((actor) => actor.id === actorId)) return;
+
+    setIsSidebarCollapsed(false);
+    setActiveTab("actors");
+    setSelectedActorId(actorId);
   }
 
   async function handlePlaceActor(actor: Actor) {
@@ -955,6 +973,10 @@ export function CampaignDashboard({
                     <Tabs.Panel value="actors" h="100%">
                       <CharacterManager
                         actors={campaignActors}
+                        selectedActorId={selectedActorId}
+                        onSelectActor={setSelectedActorId}
+                        hoveredActorId={hoveredActorId}
+                        onHoverActor={setHoveredActorId}
                         tokenImages={tokenImages.filter(
                           (token) => token.type !== "object",
                         )}
@@ -1050,6 +1072,9 @@ export function CampaignDashboard({
                   tokens={placedTokens}
                   actors={campaignActors}
                   onDeleteToken={handleDeleteToken}
+                  hoveredActorId={hoveredActorId}
+                  onHoverActor={setHoveredActorId}
+                  onExamineActor={handleExamineActor}
                   selectedTokenId={selectedTokenId}
                   onSelectToken={setSelectedTokenId}
                   onMoveToken={handleMoveToken}

@@ -43,7 +43,6 @@ export function DraggableToken({ token, actor }: DraggableTokenProps) {
                 : ""}
             </span>
           )}
-          <span className="token-label-name">{displayName}</span>
         </div>
       </div>
     </div>
