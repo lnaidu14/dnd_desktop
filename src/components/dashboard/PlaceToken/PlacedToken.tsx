@@ -36,6 +36,13 @@ export function PlacedToken({
     data: token,
   });
   const displayName = actor?.name ?? token.name;
+  const maximumHp = Math.max(0, actor?.hitPoints.maximum ?? 0);
+  const currentHp = Math.min(
+    maximumHp,
+    Math.max(0, actor?.hitPoints.current ?? 0),
+  );
+  const damageFillPercent =
+    maximumHp > 0 ? ((maximumHp - currentHp) / maximumHp) * 100 : 0;
 
   return (
     <motion.div
@@ -84,6 +91,13 @@ export function PlacedToken({
           />
         ) : (
           <div className="h-full w-full rounded-full bg-zinc-700" />
+        )}
+        {actor && (
+          <div
+            aria-hidden="true"
+            className="token-damage-overlay"
+            style={{ height: `${damageFillPercent}%` }}
+          />
         )}
       </div>
       {isHovered && actor && (

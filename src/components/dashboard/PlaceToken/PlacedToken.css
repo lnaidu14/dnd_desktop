@@ -2,6 +2,16 @@
   isolation: isolate;
 }
 
+.token-damage-overlay {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgb(220 38 38 / 42%);
+  pointer-events: none;
+  transition: height 220ms ease;
+}
+
 .placed-token:hover {
   z-index: 20;
   outline: 3px solid #facc15;

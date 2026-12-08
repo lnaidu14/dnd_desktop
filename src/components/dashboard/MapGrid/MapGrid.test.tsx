@@ -163,6 +163,40 @@ describe("MapGrid actor integration", () => {
     );
   });
 
+  test("fills the portrait from the bottom in proportion to current HP lost", () => {
+    const woundedActor: Character = {
+      ...character,
+      hitPoints: { current: 8, maximum: 10, temporary: 0 },
+    };
+    const { container } = renderMapGrid(
+      { ...token, actorId: character.id },
+      1,
+      1,
+      { actor: woundedActor },
+    );
+
+    expect(container.querySelector(".token-damage-overlay")).toHaveStyle({
+      height: "20%",
+    });
+  });
+
+  test("does not let temporary HP reduce the injury fill", () => {
+    const actorWithTemporaryHp: Character = {
+      ...character,
+      hitPoints: { current: 5, maximum: 10, temporary: 2 },
+    };
+    const { container } = renderMapGrid(
+      { ...token, actorId: character.id },
+      1,
+      1,
+      { actor: actorWithTemporaryHp },
+    );
+
+    expect(container.querySelector(".token-damage-overlay")).toHaveStyle({
+      height: "50%",
+    });
+  });
+
   test("routes Examine to the linked actor instead of opening a modal", async () => {
     const user = userEvent.setup();
     const { onExamineActor } = renderMapGrid({
