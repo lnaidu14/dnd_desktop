@@ -22,7 +22,7 @@ const character: Character = {
     wisdom: 14,
     charisma: 8,
   },
-  hitPoints: { current: 20, maximum: 24 },
+  hitPoints: { current: 20, maximum: 24, temporary: 5 },
   armorClass: 15,
   speed: 30,
   initiativeBonus: 3,
@@ -82,7 +82,7 @@ describe("ActorSheetModal", () => {
     expect(screen.getByRole("dialog", { name: "Aria" })).toBeInTheDocument();
     expect(screen.getByText("Player: Sam")).toBeInTheDocument();
     expect(screen.getByText(/Elf Ranger, level 3/)).toBeInTheDocument();
-    expect(screen.getByText("HP: 20/24")).toBeInTheDocument();
+    expect(screen.getByText("HP: 20/24 (+5)")).toBeInTheDocument();
     expect(screen.getByText("AC: 15")).toBeInTheDocument();
     expect(screen.getByText("Speed: 30 ft.")).toBeInTheDocument();
     expect(
@@ -144,5 +144,6 @@ describe("ActorSheetModal", () => {
     expect(
       screen.getByText(/This token is not linked to an actor/),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Assign one from its context menu/)).not.toBeInTheDocument();
   });
 });

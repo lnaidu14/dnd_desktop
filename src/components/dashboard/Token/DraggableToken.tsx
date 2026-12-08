@@ -1,6 +1,7 @@
 import { useDraggable } from "@dnd-kit/react";
 import type { Actor, Token } from "@/types/campaigns";
 import "./DraggableToken.css";
+import "../PlaceToken/PlacedToken.css";
 
 interface DraggableTokenProps {
   token: Token;
@@ -12,39 +13,39 @@ export function DraggableToken({ token, actor }: DraggableTokenProps) {
     id: token.id,
     data: token,
   });
+  const displayName = actor?.name ?? token.name;
 
   return (
     <div
       ref={ref}
-      className="flex cursor-grab flex-col items-center gap-1 rounded-md p-2 transition-colors hover:bg-zinc-800 active:cursor-grabbing"
+      className="token-card group cursor-grab rounded-md transition-colors hover:bg-zinc-800 active:cursor-grabbing"
       style={{
         opacity: isDragging ? 0 : 1,
       }}
     >
-      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-full bg-zinc-800">
+      <div className="token-avatar relative flex aspect-square w-full items-center justify-center">
         {token.imageUrl ? (
           <img
             src={token.imageUrl}
-            alt={token.name}
+            alt={displayName}
             draggable={false}
             className="h-full w-full object-cover"
           />
         ) : (
-          <span className="text-lg font-bold">{token.name[0]}</span>
+          <div className="h-full w-full rounded-full bg-zinc-700" />
         )}
-        {actor && (actor.hitPoints || actor.speed !== undefined) && (
-          <span className="absolute inset-x-0 bottom-0 truncate bg-black/75 px-1 text-center text-[9px] leading-3 text-white">
-            {actor.hitPoints &&
-              `HP ${actor.hitPoints.current}/${actor.hitPoints.maximum}`}
-            {actor.hitPoints && actor.speed !== undefined ? " · " : ""}
-            {actor.speed !== undefined && `${actor.speed}ft`}
-          </span>
-        )}
+        <div className="token-label">
+          {actor && (
+            <span className="token-label-hp">
+              {actor.hitPoints.current}/{actor.hitPoints.maximum}
+              {actor.hitPoints.temporary
+                ? ` (+${actor.hitPoints.temporary})`
+                : ""}
+            </span>
+          )}
+          <span className="token-label-name">{displayName}</span>
+        </div>
       </div>
-
-      <span className="w-full truncate text-center text-xs text-zinc-300">
-        {token.name}
-      </span>
     </div>
   );
 }

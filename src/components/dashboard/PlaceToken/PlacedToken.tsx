@@ -29,6 +29,7 @@ export function PlacedToken({
     id: token.id,
     data: token,
   });
+  const displayName = actor?.name ?? token.name;
 
   return (
     <motion.div
@@ -37,7 +38,7 @@ export function PlacedToken({
         event.stopPropagation();
         onSelect?.();
       }}
-      className={`relative h-full w-full cursor-grab rounded-full active:cursor-grabbing ${
+      className={`placed-token relative h-full w-full cursor-grab rounded-full active:cursor-grabbing ${
         isNew ? "token-placement" : ""
       }`}
       animate={{
@@ -59,23 +60,24 @@ export function PlacedToken({
       {token.imageUrl ? (
         <img
           src={token.imageUrl}
-          alt={token.name}
+          alt={displayName}
           draggable={false}
           className="h-full w-full rounded-full object-cover"
         />
       ) : (
-        <div className="flex h-full w-full items-center justify-center text-lg font-bold">
-          {token.name[0]}
-        </div>
+        <div className="h-full w-full rounded-full bg-zinc-700" />
       )}
-      {actor && (actor.hitPoints || actor.speed !== undefined) && (
-        <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate rounded-b-full bg-black/75 px-1 text-center text-[8px] leading-3 text-white">
-          {actor.hitPoints &&
-            `HP ${actor.hitPoints.current}/${actor.hitPoints.maximum}`}
-          {actor.hitPoints && actor.speed !== undefined ? " · " : ""}
-          {actor.speed !== undefined && `${actor.speed}ft`}
-        </span>
-      )}
+      <div className="token-label">
+        {actor && (
+          <span className="token-label-hp">
+            {actor.hitPoints.current}/{actor.hitPoints.maximum}
+            {actor.hitPoints.temporary
+              ? ` (+${actor.hitPoints.temporary})`
+              : ""}
+          </span>
+        )}
+        <span className="token-label-name">{displayName}</span>
+      </div>
     </motion.div>
   );
 }

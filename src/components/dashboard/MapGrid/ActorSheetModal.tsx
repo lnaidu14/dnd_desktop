@@ -70,6 +70,9 @@ export default function ActorSheetModal({
             {actor.hitPoints && (
               <Text size="sm">
                 HP: {actor.hitPoints.current}/{actor.hitPoints.maximum}
+                {actor.hitPoints.temporary
+                  ? ` (+${actor.hitPoints.temporary})`
+                  : ""}
               </Text>
             )}
             {actor.armorClass !== undefined && (
@@ -131,8 +134,8 @@ export default function ActorSheetModal({
         <Stack gap="xs">
           <Text>{token?.name}</Text>
           <Text size="sm" c="dimmed">
-            This token is not linked to an actor. Assign one from its context
-            menu to open a character, NPC, or monster sheet here.
+            This token is not linked to an actor. Create or edit an actor in the
+            Actors panel, then place its linked token on the scene.
           </Text>
         </Stack>
       )}
