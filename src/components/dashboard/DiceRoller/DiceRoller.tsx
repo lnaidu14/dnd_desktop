@@ -17,8 +17,8 @@ import {
   MAX_DICE_COUNT,
   MAX_ROLL_HISTORY,
   rollMultipleDice,
-} from "../../../utils/dice";
-import type { DiceRollResult } from "../../../utils/dice";
+} from "@/utils/dice";
+import type { DiceRollResult } from "@/utils/dice";
 import AnimatedDice from "./AnimatedDice";
 
 export interface DiceRollEntity {

@@ -10,7 +10,7 @@ import {
   TextInput,
   ActionIcon,
 } from "@mantine/core";
-import { Campaign } from "../../../types/campaigns";
+import { Campaign } from "@/types/campaigns";
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 

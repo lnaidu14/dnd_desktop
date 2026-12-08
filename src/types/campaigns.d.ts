@@ -1,4 +1,4 @@
-import type { DiceRollResult } from "../utils/dice";
+import type { DiceRollResult } from "@/utils/dice";
 
 type TokenType =
   | "player"

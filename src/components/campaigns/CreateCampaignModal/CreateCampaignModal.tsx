@@ -7,7 +7,7 @@ import {
 } from "@tauri-apps/plugin-fs";
 
 import { useForm } from "@mantine/form";
-import { Campaign } from "../../../types/campaigns";
+import { Campaign } from "@/types/campaigns";
 import { Button, SimpleGrid, Textarea, TextInput } from "@mantine/core";
 
 interface CreateCampaignModalProps {

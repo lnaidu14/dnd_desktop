@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Button, Text } from "@mantine/core";
-import type { DiceRollMode } from "../../../utils/dice";
+import type { DiceRollMode } from "@/utils/dice";
 
 interface AnimatedDiceProps {
   rolls: number[];

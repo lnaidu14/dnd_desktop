@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Campaign } from "../../../types/campaigns";
+import { Campaign } from "@/types/campaigns";
 import {
   BaseDirectory,
   exists,
