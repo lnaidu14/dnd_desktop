@@ -1,12 +1,13 @@
 import { useDraggable } from "@dnd-kit/react";
-import { Token } from "@/types/campaigns";
+import type { Actor, Token } from "@/types/campaigns";
 import "./DraggableToken.css";
 
 interface DraggableTokenProps {
   token: Token;
+  actor?: Actor;
 }
 
-export function DraggableToken({ token }: DraggableTokenProps) {
+export function DraggableToken({ token, actor }: DraggableTokenProps) {
   const { ref, isDragging } = useDraggable({
     id: token.id,
     data: token,
@@ -20,7 +21,7 @@ export function DraggableToken({ token }: DraggableTokenProps) {
         opacity: isDragging ? 0 : 1,
       }}
     >
-      <div className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-full bg-zinc-800">
+      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-full bg-zinc-800">
         {token.imageUrl ? (
           <img
             src={token.imageUrl}
@@ -30,6 +31,14 @@ export function DraggableToken({ token }: DraggableTokenProps) {
           />
         ) : (
           <span className="text-lg font-bold">{token.name[0]}</span>
+        )}
+        {actor && (actor.hitPoints || actor.speed !== undefined) && (
+          <span className="absolute inset-x-0 bottom-0 truncate bg-black/75 px-1 text-center text-[9px] leading-3 text-white">
+            {actor.hitPoints &&
+              `HP ${actor.hitPoints.current}/${actor.hitPoints.maximum}`}
+            {actor.hitPoints && actor.speed !== undefined ? " · " : ""}
+            {actor.speed !== undefined && `${actor.speed}ft`}
+          </span>
         )}
       </div>
 

@@ -1,7 +1,6 @@
-import { Token } from "@/types/campaigns";
 import { GridPosition } from "@/types/movement";
 
-export const METERS_PER_CELL = 5;
+export const FEET_PER_CELL = 5;
 
 export function calculateSimplePath(
     startRow: number,
@@ -38,17 +37,6 @@ export function calculateSimplePath(
 export function calculateMovementDistance(
     path: GridPosition[],
 ): number {
-    return path.length * METERS_PER_CELL;
-}
-
-export function getTokenMovementRange(token: Token) {
-    // race
-    // status effects
-    // injuries
-    // equipment
-    // encumbrance
-    // etc.
-
-    return 30;
+    return path.length * FEET_PER_CELL;
 }
 

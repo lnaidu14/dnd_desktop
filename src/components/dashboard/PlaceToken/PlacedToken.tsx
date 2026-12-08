@@ -1,10 +1,11 @@
 import { useDraggable } from "@dnd-kit/react";
-import { Token } from "@/types/campaigns";
+import type { Actor, Token } from "@/types/campaigns";
 import { motion } from "motion/react";
 import "./PlacedToken.css";
 
 interface PlacedTokenProps {
   token: Token;
+  actor?: Actor;
   isNew?: boolean;
   selected?: boolean;
   onSelect?: () => void;
@@ -17,6 +18,7 @@ interface PlacedTokenProps {
 
 export function PlacedToken({
   token,
+  actor,
   isNew = false,
   selected = false,
   onSelect,
@@ -35,7 +37,7 @@ export function PlacedToken({
         event.stopPropagation();
         onSelect?.();
       }}
-      className={`h-full w-full cursor-grab rounded-full active:cursor-grabbing ${
+      className={`relative h-full w-full cursor-grab rounded-full active:cursor-grabbing ${
         isNew ? "token-placement" : ""
       }`}
       animate={{
@@ -65,6 +67,14 @@ export function PlacedToken({
         <div className="flex h-full w-full items-center justify-center text-lg font-bold">
           {token.name[0]}
         </div>
+      )}
+      {actor && (actor.hitPoints || actor.speed !== undefined) && (
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate rounded-b-full bg-black/75 px-1 text-center text-[8px] leading-3 text-white">
+          {actor.hitPoints &&
+            `HP ${actor.hitPoints.current}/${actor.hitPoints.maximum}`}
+          {actor.hitPoints && actor.speed !== undefined ? " · " : ""}
+          {actor.speed !== undefined && `${actor.speed}ft`}
+        </span>
       )}
     </motion.div>
   );

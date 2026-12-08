@@ -1,15 +1,25 @@
-import { Token } from "@/types/campaigns";
+import type { Actor, Token } from "@/types/campaigns";
 import { PlacedToken } from "@/components/dashboard/PlaceToken/PlacedToken";
 import { GridCell } from "@/components/dashboard/GridCell/GridCell";
-import { Box, Flex, Image, Text, Loader, Menu, Tooltip } from "@mantine/core";
+import {
+  Box,
+  Button,
+  Flex,
+  Image,
+  Loader,
+  Menu,
+  Modal,
+  Select,
+  Stack,
+  Text,
+  Tooltip,
+} from "@mantine/core";
 import { Copy, Search, TrashIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  calculateMovementDistance,
-  getTokenMovementRange,
-} from "@/utils/movement";
+import { calculateMovementDistance } from "@/utils/movement";
 import { GridPosition } from "@/types/movement";
 import ModeToggle from "@/components/dashboard/ModeToggle/ModeToggle";
+import ActorSheetModal from "./ActorSheetModal";
 
 interface MapGridProps {
   rows: number;
@@ -17,7 +27,9 @@ interface MapGridProps {
   cellSize: number;
   mapUrl: string | null;
   tokens: Token[];
+  actors: Actor[];
   onDeleteToken: (tokenId: string) => void;
+  onAssignActor: (tokenId: string, actorId: string | null) => Promise<boolean>;
 
   selectedTokenId: string | null;
   onSelectToken: (tokenId: string | null) => void;
@@ -31,7 +43,9 @@ export function MapGrid({
   cols,
   cellSize,
   tokens,
+  actors,
   onDeleteToken,
+  onAssignActor,
   selectedTokenId,
   onSelectToken,
   onMoveToken,
@@ -49,14 +63,20 @@ export function MapGrid({
   >({});
 
   const [toggleCombatMode, setToggleCombatMode] = useState(false);
+  const [assigningToken, setAssigningToken] = useState<Token | null>(null);
+  const [assignmentActorId, setAssignmentActorId] = useState<string | null>(
+    null,
+  );
+  const [examinedToken, setExaminedToken] = useState<Token | null>(null);
 
   const animationResolvers = useRef<Record<string, () => void>>({});
+  const actorById = new Map(actors.map((actor) => [actor.id, actor]));
+  const actorOptions = actors.map((actor) => ({
+    value: actor.id,
+    label: `${actor.name} (${actor.kind})`,
+  }));
 
   const selectedToken = getSelectedToken();
-
-  const movementRangeMeters = selectedToken
-    ? getTokenMovementRange(selectedToken)
-    : 0;
 
   function getSelectedToken() {
     if (!selectedTokenId) return null;
@@ -137,12 +157,6 @@ export function MapGrid({
 
     const newPath = [...movementPath, hoveredPosition];
 
-    const movementDistance = calculateMovementDistance(newPath);
-
-    if (movementDistance > movementRangeMeters) {
-      return;
-    }
-
     setMovementPath(newPath);
   }
 
@@ -207,6 +221,18 @@ export function MapGrid({
     }
   }
 
+  async function handleSaveActorAssignment() {
+    if (!assigningToken) return;
+
+    const saved = await onAssignActor(
+      assigningToken.id,
+      assignmentActorId,
+    );
+    if (saved) {
+      setAssigningToken(null);
+    }
+  }
+
   useEffect(() => {
     if (!pendingMovement) return;
 
@@ -253,6 +279,7 @@ export function MapGrid({
   const distanceTravelled = calculateMovementDistance(movementPath);
 
   return (
+    <>
     <Flex
       w="100%"
       h="100%"
@@ -297,7 +324,7 @@ export function MapGrid({
             }}
           >
             <Text c="white">
-              Distance: {distanceTravelled}m / {movementRangeMeters}m
+              Distance: {distanceTravelled} ft
             </Text>
           </Box>
         )}
@@ -351,29 +378,64 @@ export function MapGrid({
                               height: "100%",
                             }}
                           >
-                            <PlacedToken
-                              token={token}
-                              selected={selectedTokenId === token.id}
-                              onSelect={() => handleTokenClick(token.id)}
-                              visualOffset={visualTokenOffsets[token.id]}
-                              onMovementAnimationComplete={() => {
-                                const resolve =
-                                  animationResolvers.current[token.id];
-
-                                if (resolve) {
-                                  delete animationResolvers.current[token.id];
-                                  resolve();
+                            <Tooltip
+                              label={getActorTooltip(
+                                token.actorId
+                                  ? actorById.get(token.actorId)
+                                  : undefined,
+                              )}
+                              disabled={
+                                !token.actorId ||
+                                !actorById.has(token.actorId)
+                              }
+                              position="top"
+                              withArrow
+                            >
+                              <PlacedToken
+                                token={token}
+                                actor={
+                                  token.actorId
+                                    ? actorById.get(token.actorId)
+                                    : undefined
                                 }
-                              }}
-                            />
+                                selected={selectedTokenId === token.id}
+                                onSelect={() => handleTokenClick(token.id)}
+                                visualOffset={visualTokenOffsets[token.id]}
+                                onMovementAnimationComplete={() => {
+                                  const resolve =
+                                    animationResolvers.current[token.id];
+
+                                  if (resolve) {
+                                    delete animationResolvers.current[token.id];
+                                    resolve();
+                                  }
+                                }}
+                              />
+                            </Tooltip>
                           </Box>
                         </Menu.ContextMenu>
 
                         <Menu.Dropdown>
-                          <Menu.Label>{token.name}</Menu.Label>
+                          <Menu.Label>
+                            {token.actorId && actorById.has(token.actorId)
+                              ? actorById.get(token.actorId)?.name
+                              : token.name}
+                          </Menu.Label>
 
-                          <Menu.Item leftSection={<Search />}>
+                          <Menu.Item
+                            leftSection={<Search />}
+                            onClick={() => setExaminedToken(token)}
+                          >
                             Examine
+                          </Menu.Item>
+
+                          <Menu.Item
+                            onClick={() => {
+                              setAssigningToken(token);
+                              setAssignmentActorId(token.actorId ?? null);
+                            }}
+                          >
+                            Assign actor...
                           </Menu.Item>
 
                           <Menu.Divider />
@@ -399,5 +461,70 @@ export function MapGrid({
         </Box>
       </Box>
     </Flex>
+    <Modal
+      opened={assigningToken !== null}
+      onClose={() => setAssigningToken(null)}
+      title={`Assign actor to ${assigningToken?.name ?? "token"}`}
+      centered
+    >
+      <Stack>
+        {actors.length > 0 ? (
+          <Select
+            label="Campaign actor"
+            placeholder="Choose a character, NPC, or monster"
+            data={actorOptions}
+            value={assignmentActorId}
+            onChange={setAssignmentActorId}
+            clearable
+            searchable
+          />
+        ) : (
+          <Text size="sm" c="dimmed">
+            Create a character, NPC, or monster in the Characters tab first.
+          </Text>
+        )}
+        {assigningToken?.actorId && (
+          <Button
+            variant="default"
+            onClick={() => setAssignmentActorId(null)}
+          >
+            Unlink actor
+          </Button>
+        )}
+        <Button
+          onClick={handleSaveActorAssignment}
+          disabled={
+            actors.length === 0 && !assigningToken?.actorId
+          }
+        >
+          Save assignment
+        </Button>
+      </Stack>
+    </Modal>
+    <ActorSheetModal
+      opened={examinedToken !== null}
+      onClose={() => setExaminedToken(null)}
+      token={examinedToken}
+      actor={
+        examinedToken?.actorId
+          ? actorById.get(examinedToken.actorId) ?? null
+          : null
+      }
+    />
+    </>
   );
+}
+
+function getActorTooltip(actor: Actor | undefined) {
+  if (!actor) return "";
+
+  return [
+    `${actor.name} (${actor.kind})`,
+    actor.hitPoints &&
+      `HP ${actor.hitPoints.current}/${actor.hitPoints.maximum}`,
+    actor.armorClass !== undefined && `AC ${actor.armorClass}`,
+    actor.speed !== undefined && `${actor.speed} ft. speed`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
