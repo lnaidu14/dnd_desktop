@@ -6,17 +6,30 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
 import { useState } from "react";
 import { MapGrid } from "./MapGrid";
 import type { Character, Token } from "@/types/campaigns";
+import { confirm } from "@tauri-apps/plugin-dialog";
 
 vi.mock("@dnd-kit/react", () => ({
   useDraggable: () => ({ ref: () => {}, isDragging: false }),
   useDroppable: () => ({ ref: () => {} }),
 }));
 
-afterEach(cleanup);
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  confirm: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(confirm).mockReset();
+  vi.mocked(confirm).mockResolvedValue(true);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const character: Character = {
   id: "character-1",
@@ -58,6 +71,7 @@ const token: Token = {
 
 interface RenderMapGridOptions {
   actor?: Character;
+  additionalTokens?: Token[];
   hoveredActorId?: string | null;
   onExamineActor?: (actorId: string) => void;
 }
@@ -82,7 +96,7 @@ function renderMapGrid(
         cols={cols}
         cellSize={50}
         mapUrl="/test-map.png"
-        tokens={[linkedToken]}
+        tokens={[linkedToken, ...(options.additionalTokens ?? [])]}
         actors={[options.actor ?? character]}
         onDeleteToken={vi.fn()}
         hoveredActorId={hoveredActorId}
@@ -91,6 +105,7 @@ function renderMapGrid(
         selectedTokenId={selectedTokenId}
         onSelectToken={setSelectedTokenId}
         onMoveToken={vi.fn()}
+        onCombatModeChange={vi.fn()}
       />
     );
   }
@@ -162,6 +177,121 @@ describe("MapGrid actor integration", () => {
     );
   });
 
+  test("offers only linked creature actors as combat participants", async () => {
+    const user = userEvent.setup();
+    renderMapGrid(
+      { ...token, actorId: character.id },
+      1,
+      1,
+      {
+        additionalTokens: [
+          {
+            id: "object-token",
+            name: "Crate",
+            type: "object",
+            row: 0,
+            col: 0,
+          },
+          {
+            id: "unlinked-monster-token",
+            name: "Unlinked Goblin",
+            type: "monster",
+            row: 0,
+            col: 0,
+          },
+        ],
+      },
+    );
+
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+
+    expect(await screen.findByRole("checkbox", { name: /Aria/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Crate|Unlinked Goblin/ })).not.toBeInTheDocument();
+  });
+
+  test("prevents removing a linked actor token during combat", async () => {
+    const user = userEvent.setup();
+    renderMapGrid({ ...token, actorId: character.id });
+
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    fireEvent.contextMenu(screen.getByAltText("Aria"), {
+      button: 2,
+      clientX: 100,
+      clientY: 100,
+    });
+
+    expect(
+      await screen.findByRole("menuitem", { name: "Delete token" }),
+    ).toBeDisabled();
+  });
+
+  test("starts a fresh initiative order each time combat mode is entered", async () => {
+    const user = userEvent.setup();
+    renderMapGrid({ ...token, actorId: character.id });
+
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    const random = vi.spyOn(Math, "random");
+    random.mockReturnValueOnce(0);
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    const firstCard = screen.getByTestId("initiative-card-token-1");
+    await user.hover(firstCard);
+    expect(await screen.findByText("Total: 4")).toBeInTheDocument();
+    await user.unhover(firstCard);
+
+    await user.click(screen.getByRole("button", { name: "Switch to Exploration Mode" }));
+    expect(screen.queryByRole("region", { name: "Initiative tracker" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    random.mockReturnValueOnce(0.95);
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    const secondCard = screen.getByTestId("initiative-card-token-1");
+    await user.hover(secondCard);
+    expect(await screen.findByText("Total: 23")).toBeInTheDocument();
+  });
+
+  test("keeps combat active when the DM declines to leave", async () => {
+    const user = userEvent.setup();
+    renderMapGrid({ ...token, actorId: character.id });
+    vi.mocked(confirm).mockResolvedValueOnce(false);
+
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByRole("button", { name: "Switch to Exploration Mode" }));
+
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining("discard its initiative order"),
+      expect.objectContaining({ title: "Leave Combat Mode", kind: "warning" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Switch to Exploration Mode" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Initiative tracker" }),
+    ).toBeInTheDocument();
+  });
+
+  test("highlights the active token and links portrait hover to token hover", async () => {
+    const user = userEvent.setup();
+    renderMapGrid({ ...token, actorId: character.id });
+
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+
+    const card = screen.getByTestId("initiative-card-token-1");
+    const tokenImage = screen.getByAltText("Aria");
+    const placedToken = tokenImage.closest(".placed-token");
+    expect(placedToken).toHaveAttribute("data-initiative-active", "true");
+
+    await user.hover(card);
+    expect(card).toHaveAttribute("data-hovered", "true");
+    expect(placedToken).toHaveAttribute("data-highlighted", "true");
+
+    await user.unhover(card);
+    await user.hover(tokenImage);
+    expect(card).toHaveAttribute("data-hovered", "true");
+  });
+
   test("fills the portrait from the bottom in proportion to current HP lost", () => {
     const woundedActor: Character = {
       ...character,
@@ -217,13 +347,14 @@ describe("MapGrid actor integration", () => {
   test("does not cap movement based on an actor's speed", async () => {
     const user = userEvent.setup();
     const { container } = renderMapGrid(
-      token,
+      { ...token, actorId: character.id },
       1,
       8,
     );
 
     await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
-    await user.click(screen.getByAltText("G"));
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByAltText("Aria"));
 
     const cells = container.querySelectorAll('[class*="border-white/10"]');
     for (let col = 1; col <= 7; col += 1) {
