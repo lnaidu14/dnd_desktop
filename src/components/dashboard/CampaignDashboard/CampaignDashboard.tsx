@@ -83,6 +83,7 @@ export function CampaignDashboard({
   const [activeTab, setActiveTab] = useState<
     "scenes" | "actors" | "dice" | "settings"
   >("scenes");
+  const [isCombatMode, setIsCombatMode] = useState(false);
 
   const sceneForm = useForm<SceneFormValues>({
     mode: "controlled",
@@ -561,6 +562,15 @@ export function CampaignDashboard({
   }
 
   async function handleCreateActor(actor: Actor, placeOnScene: boolean) {
+    if (isCombatMode) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor creation paused",
+        message: "Exit Combat Mode before creating actors.",
+      });
+      return false;
+    }
+
     let updatedScenes = campaign.scenes;
 
     if (placeOnScene) {
@@ -599,6 +609,15 @@ export function CampaignDashboard({
   }
 
   async function handleDeleteActor(actor: Actor) {
+    if (isCombatMode) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor deletion paused",
+        message: "Exit Combat Mode before deleting actors.",
+      });
+      return false;
+    }
+
     const confirmed = await confirm(
       `Delete ${actor.name}? All tokens linked to this actor will be removed from every scene.`,
       {
@@ -637,6 +656,15 @@ export function CampaignDashboard({
   }
 
   async function handlePlaceActor(actor: Actor) {
+    if (isCombatMode) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor placement paused",
+        message: "Exit Combat Mode before placing actors on the scene.",
+      });
+      return false;
+    }
+
     if (!activeScene) return false;
     if (activeScene.tokens.some((token) => token.actorId === actor.id)) {
       return false;
@@ -717,6 +745,15 @@ export function CampaignDashboard({
     );
 
     if (!tokenToDelete) return;
+
+    if (isCombatMode && tokenToDelete.actorId) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor removal paused",
+        message: "Exit Combat Mode before removing actor tokens from the scene.",
+      });
+      return;
+    }
 
     const updatedTokens = activeScene.tokens.filter(
       (token) => token.id !== tokenId,
@@ -1120,6 +1157,7 @@ export function CampaignDashboard({
                         onSelectActor={setSelectedActorId}
                         hoveredActorId={hoveredActorId}
                         onHoverActor={setHoveredActorId}
+                        isCombatMode={isCombatMode}
                         tokenImages={tokenImages.filter(
                           (token) => token.type !== "object",
                         )}
@@ -1261,6 +1299,7 @@ export function CampaignDashboard({
                   selectedTokenId={selectedTokenId}
                   onSelectToken={setSelectedTokenId}
                   onMoveToken={handleMoveToken}
+                  onCombatModeChange={setIsCombatMode}
                 />
               ) : (
                 <Flex h="100%" w="100%" align="center" justify="center">
