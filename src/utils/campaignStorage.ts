@@ -3,11 +3,21 @@ import {
   exists,
   mkdir,
   readDir,
+  readFile,
   readTextFile,
   remove,
   rename,
+  writeFile,
   writeTextFile,
 } from "@tauri-apps/plugin-fs";
+import {
+  BlobWriter,
+  TextReader,
+  Uint8ArrayReader,
+  Uint8ArrayWriter,
+  ZipReader,
+  ZipWriter,
+} from "@zip.js/zip.js";
 import type {
   Actor,
   Campaign,
@@ -19,9 +29,18 @@ import { getAssetUrl } from "@/utils/assets";
 import { normalizeCampaign } from "@/utils/campaigns";
 
 export const CURRENT_CAMPAIGN_FORMAT_VERSION = 2;
-const MAX_RETAINED_SNAPSHOTS = 5;
+const MANUAL_SAVE_SLOT_COUNT = 10;
+const AUTOSAVE_DIRECTORY_NAME = "autosave";
+const AUTOSAVE_STAGE_DIRECTORY = ".autosave.tmp";
+const AUTOSAVE_PREVIOUS_DIRECTORY = ".autosave.previous";
+const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 500 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRY_BYTES = 100 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES = 10_000;
 const SAVE_TRANSACTION_FILENAME = ".save-in-progress.json";
 const SAVE_STAGE_DIRECTORY = ".save-stage";
+const RESTORE_TRANSACTION_FILENAME = ".restore-in-progress.json";
+const RESTORE_STAGE_DIRECTORY = ".restore-stage";
 
 const COLLECTION_FILES = {
   actors: "actors.json",
@@ -64,14 +83,29 @@ interface StoredTokenPlacement {
 
 type CampaignCollectionData = Record<CollectionName, unknown>;
 
+export interface ManualCampaignSave {
+  slot: number;
+  snapshotId: string;
+  name: string;
+  description?: string;
+  savedAt: string;
+}
+
+export interface CampaignSaves {
+  autoSave: { id: string; savedAt?: string } | null;
+  manualSaves: ManualCampaignSave[];
+}
+
 export interface CampaignStorageFileSystem {
   exists(path: string): Promise<boolean>;
   mkdir(path: string): Promise<void>;
   readDir(path: string): Promise<Array<{ name: string; isDirectory: boolean }>>;
+  readFile(path: string): Promise<Uint8Array>;
   readTextFile(path: string): Promise<string>;
   remove(path: string): Promise<void>;
   rename(oldPath: string, newPath: string): Promise<void>;
   writeTextFile(path: string, contents: string): Promise<void>;
+  writeFile(path: string, contents: Uint8Array): Promise<void>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -188,8 +222,72 @@ function getSnapshotNumber(name: string): number | undefined {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-function formatSnapshotId(number: number): string {
-  return `snapshot-${String(number).padStart(3, "0")}`;
+function isAutosaveSnapshotId(value: string): boolean {
+  return value === AUTOSAVE_DIRECTORY_NAME || getSnapshotNumber(value) !== undefined;
+}
+
+function getManualSlotDirectory(slot: number): string {
+  return `slot-${String(slot).padStart(2, "0")}`;
+}
+
+function parseCollectionContents(
+  contents: Record<CollectionName, string>,
+): CampaignCollectionData {
+  return Object.fromEntries(
+    Object.entries(contents).map(([collection, content]) => [
+      collection,
+      JSON.parse(content),
+    ]),
+  ) as CampaignCollectionData;
+}
+
+function getReferencedAssetPaths(
+  collections: CampaignCollectionData,
+): Set<string> {
+  const paths = new Set<string>();
+  const addPath = (path: unknown) => {
+    if (typeof path !== "string" || !path.startsWith("assets/")) return;
+    validateRelativeAssetPath(path);
+    paths.add(path);
+  };
+
+  for (const scene of readArray<Scene>(collections.scenes, "scenes.json")) {
+    addPath(scene.mapImage);
+  }
+  for (const actor of readArray<Actor>(collections.actors, "actors.json")) {
+    addPath(actor.tokenImagePath);
+  }
+  for (const token of readArray<StoredTokenPlacement>(
+    collections.tokens,
+    "tokens.json",
+  )) {
+    addPath(token.relativePath);
+  }
+  return paths;
+}
+
+function validateArchivePath(path: string, isDirectory: boolean): string {
+  const normalizedPath = isDirectory ? path.replace(/\/$/, "") : path;
+  const segments = normalizedPath.split("/");
+  if (
+    !normalizedPath ||
+    normalizedPath.startsWith("/") ||
+    normalizedPath.includes("\\") ||
+    normalizedPath.includes("\0") ||
+    /^[A-Za-z]:/.test(normalizedPath) ||
+    segments.some(
+        (segment) =>
+          !segment ||
+          segment === "." ||
+          segment === ".." ||
+          /[<>:"|?*\u0000-\u001f]/.test(segment) ||
+          /[ .]$/.test(segment) ||
+          /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment),
+      )
+  ) {
+    throw new Error(`Campaign archive contains an unsafe path "${path}".`);
+  }
+  return normalizedPath;
 }
 
 function makeCollectionData(campaign: Campaign): CampaignCollectionData {
@@ -448,6 +546,8 @@ function getTauriFileSystem(): CampaignStorageFileSystem {
       mkdir(path, { baseDir: BaseDirectory.AppData, recursive: true }),
     readDir: async (path) =>
       readDir(path, { baseDir: BaseDirectory.AppData }),
+    readFile: (path) =>
+      readFile(path, { baseDir: BaseDirectory.AppData }),
     readTextFile: (path) =>
       readTextFile(path, { baseDir: BaseDirectory.AppData }),
     remove: (path) =>
@@ -459,6 +559,8 @@ function getTauriFileSystem(): CampaignStorageFileSystem {
       }),
     writeTextFile: (path, contents) =>
       writeTextFile(path, contents, { baseDir: BaseDirectory.AppData }),
+    writeFile: (path, contents) =>
+      writeFile(path, contents, { baseDir: BaseDirectory.AppData }),
   };
 }
 
@@ -494,6 +596,80 @@ export function createCampaignStorage(
     return Object.fromEntries(entries) as Record<CollectionName, string>;
   }
 
+  async function copyDirectoryContents(
+    sourceDirectory: string,
+    destinationDirectory: string,
+    ignoredEntries = new Set<string>(),
+  ): Promise<void> {
+    if (!(await fileSystem.exists(sourceDirectory))) return;
+    await fileSystem.mkdir(destinationDirectory);
+
+    for (const entry of await fileSystem.readDir(sourceDirectory)) {
+      if (ignoredEntries.has(entry.name)) continue;
+      const sourcePath = `${sourceDirectory}/${entry.name}`;
+      const destinationPath = `${destinationDirectory}/${entry.name}`;
+      if (entry.isDirectory) {
+        await copyDirectoryContents(sourcePath, destinationPath);
+      } else {
+        await fileSystem.writeFile(
+          destinationPath,
+          await fileSystem.readFile(sourcePath),
+        );
+      }
+    }
+  }
+
+  async function copyCampaignContents(
+    sourceDirectory: string,
+    destinationDirectory: string,
+    ignoredEntries = new Set<string>(),
+  ): Promise<void> {
+    const excluded = new Set([
+      "snapshots",
+      SAVE_STAGE_DIRECTORY,
+      SAVE_TRANSACTION_FILENAME,
+      `${SAVE_TRANSACTION_FILENAME}.tmp`,
+      RESTORE_STAGE_DIRECTORY,
+      RESTORE_TRANSACTION_FILENAME,
+      `${RESTORE_TRANSACTION_FILENAME}.tmp`,
+      ...ignoredEntries,
+    ]);
+    await copyDirectoryContents(sourceDirectory, destinationDirectory, excluded);
+  }
+
+  async function readManualSaveIndex(
+    campaignId: string,
+  ): Promise<ManualCampaignSave[]> {
+    const indexPath = `campaigns/${campaignId}/snapshots/manual/index.json`;
+    if (!(await fileSystem.exists(indexPath))) return [];
+
+    const parsed: unknown = JSON.parse(await readJsonFile(indexPath));
+    if (!Array.isArray(parsed)) {
+      throw new TypeError("Manual campaign save index must be an array.");
+    }
+    const slots = new Set<number>();
+    for (const save of parsed) {
+      if (
+        !isRecord(save) ||
+        typeof save.slot !== "number" ||
+        !Number.isInteger(save.slot) ||
+        save.slot < 1 ||
+        save.slot > MANUAL_SAVE_SLOT_COUNT ||
+        slots.has(save.slot) ||
+        typeof save.snapshotId !== "string" ||
+        !/^manual-[A-Za-z0-9_-]+$/.test(save.snapshotId) ||
+        typeof save.name !== "string" ||
+        typeof save.savedAt !== "string" ||
+        (save.description !== undefined &&
+          typeof save.description !== "string")
+      ) {
+        throw new TypeError("Manual campaign save index contains an invalid entry.");
+      }
+      slots.add(save.slot);
+    }
+    return parsed as ManualCampaignSave[];
+  }
+
   async function recoverInterruptedSave(campaignId: string): Promise<void> {
     const campaignDirectory = `campaigns/${campaignId}`;
     const transactionPath = `${campaignDirectory}/${SAVE_TRANSACTION_FILENAME}`;
@@ -505,7 +681,7 @@ export function createCampaignStorage(
       if (
         !isRecord(transaction) ||
         typeof transaction.snapshotId !== "string" ||
-        getSnapshotNumber(transaction.snapshotId) === undefined
+        !isAutosaveSnapshotId(transaction.snapshotId)
       ) {
         throw new TypeError("Campaign save transaction is invalid.");
       }
@@ -542,14 +718,70 @@ export function createCampaignStorage(
     }
   }
 
+  async function clearCampaignContents(
+    campaignDirectory: string,
+    preservedEntries: Set<string>,
+  ): Promise<void> {
+    for (const entry of await fileSystem.readDir(campaignDirectory)) {
+      if (preservedEntries.has(entry.name)) continue;
+      await fileSystem.remove(`${campaignDirectory}/${entry.name}`);
+    }
+  }
+
+  async function recoverInterruptedRestore(campaignId: string): Promise<void> {
+    const campaignDirectory = `campaigns/${campaignId}`;
+    const transactionPath = `${campaignDirectory}/${RESTORE_TRANSACTION_FILENAME}`;
+    if (!(await fileSystem.exists(transactionPath))) return;
+
+    try {
+      const transaction: unknown = JSON.parse(await readJsonFile(transactionPath));
+      if (
+        !isRecord(transaction) ||
+        typeof transaction.snapshotId !== "string" ||
+        !isAutosaveSnapshotId(transaction.snapshotId)
+      ) {
+        throw new TypeError("Campaign restore transaction is invalid.");
+      }
+
+      const backupDirectory = `${campaignDirectory}/snapshots/${transaction.snapshotId}`;
+      const backupManifest = parseManifest(
+        JSON.parse(await readJsonFile(`${backupDirectory}/campaign.json`)),
+        campaignId,
+      );
+      await readCollectionFiles(backupDirectory, backupManifest);
+      await clearCampaignContents(
+        campaignDirectory,
+        new Set(["snapshots", RESTORE_TRANSACTION_FILENAME]),
+      );
+      await copyCampaignContents(backupDirectory, campaignDirectory, new Set(["save-info.json"]));
+      const restoreStage = `${campaignDirectory}/${RESTORE_STAGE_DIRECTORY}`;
+      if (await fileSystem.exists(restoreStage)) {
+        await fileSystem.remove(restoreStage);
+      }
+      await fileSystem.remove(transactionPath);
+    } catch (error) {
+      throw new Error(
+        `Failed to recover interrupted campaign restore for "${campaignId}": ${describeError(error)}`,
+      );
+    }
+  }
+
   async function cleanupTemporaryWrites(campaignDirectory: string): Promise<void> {
     const stageDirectory = `${campaignDirectory}/${SAVE_STAGE_DIRECTORY}`;
+    const restoreStageDirectory = `${campaignDirectory}/${RESTORE_STAGE_DIRECTORY}`;
     const transactionTempPath = `${campaignDirectory}/${SAVE_TRANSACTION_FILENAME}.tmp`;
+    const restoreTransactionTempPath = `${campaignDirectory}/${RESTORE_TRANSACTION_FILENAME}.tmp`;
     if (await fileSystem.exists(stageDirectory)) {
       await fileSystem.remove(stageDirectory);
     }
     if (await fileSystem.exists(transactionTempPath)) {
       await fileSystem.remove(transactionTempPath);
+    }
+    if (await fileSystem.exists(restoreTransactionTempPath)) {
+      await fileSystem.remove(restoreTransactionTempPath);
+    }
+    if (await fileSystem.exists(restoreStageDirectory)) {
+      await fileSystem.remove(restoreStageDirectory);
     }
 
     const snapshotsDirectory = `${campaignDirectory}/snapshots`;
@@ -563,8 +795,41 @@ export function createCampaignStorage(
   }
 
   async function pruneSnapshots(snapshotsDirectory: string): Promise<void> {
-    const snapshots = (await fileSystem.readDir(snapshotsDirectory))
-      .filter((entry) => entry.isDirectory)
+    for (const entry of await fileSystem.readDir(snapshotsDirectory)) {
+      if (entry.isDirectory && getSnapshotNumber(entry.name) !== undefined) {
+        await fileSystem.remove(`${snapshotsDirectory}/${entry.name}`);
+      }
+    }
+  }
+
+  async function recoverAutosaveSwap(campaignId: string): Promise<void> {
+    const snapshotsDirectory = `campaigns/${campaignId}/snapshots`;
+    const autosaveDirectory = `${snapshotsDirectory}/${AUTOSAVE_DIRECTORY_NAME}`;
+    const previousDirectory = `${snapshotsDirectory}/${AUTOSAVE_PREVIOUS_DIRECTORY}`;
+    const stageDirectory = `${snapshotsDirectory}/${AUTOSAVE_STAGE_DIRECTORY}`;
+
+    if (await fileSystem.exists(previousDirectory)) {
+      if (await fileSystem.exists(autosaveDirectory)) {
+        await fileSystem.remove(previousDirectory);
+      } else {
+        await fileSystem.rename(previousDirectory, autosaveDirectory);
+      }
+    }
+    if (await fileSystem.exists(stageDirectory)) {
+      await fileSystem.remove(stageDirectory);
+    }
+  }
+
+  async function ensureAutosaveDirectory(campaignId: string): Promise<void> {
+    await recoverAutosaveSwap(campaignId);
+    const snapshotsDirectory = `campaigns/${campaignId}/snapshots`;
+    if (!(await fileSystem.exists(snapshotsDirectory))) return;
+
+    const autosaveDirectory = `${snapshotsDirectory}/${AUTOSAVE_DIRECTORY_NAME}`;
+    const entries = (await fileSystem.readDir(snapshotsDirectory)).filter(
+      (entry) => entry.isDirectory,
+    );
+    const numberedSnapshots = entries
       .map((entry) => ({
         ...entry,
         number: getSnapshotNumber(entry.name),
@@ -573,27 +838,351 @@ export function createCampaignStorage(
         (entry): entry is typeof entry & { number: number } =>
           entry.number !== undefined,
       )
-      .sort((left, right) => left.number - right.number);
+      .sort((left, right) => right.number - left.number);
 
-    for (const snapshot of snapshots.slice(0, -MAX_RETAINED_SNAPSHOTS)) {
-      await fileSystem.remove(`${snapshotsDirectory}/${snapshot.name}`);
+    if (
+      !(await fileSystem.exists(autosaveDirectory)) &&
+      numberedSnapshots[0]
+    ) {
+      await fileSystem.rename(
+        `${snapshotsDirectory}/${numberedSnapshots[0].name}`,
+        autosaveDirectory,
+      );
+    }
+
+    for (const snapshot of numberedSnapshots) {
+      const oldSnapshotPath = `${snapshotsDirectory}/${snapshot.name}`;
+      if (await fileSystem.exists(oldSnapshotPath)) {
+        await fileSystem.remove(oldSnapshotPath);
+      }
+    }
+  }
+
+  async function createAutosaveSnapshot(campaignId: string): Promise<string> {
+    const campaignDirectory = `campaigns/${campaignId}`;
+    const snapshotsDirectory = `${campaignDirectory}/snapshots`;
+    await ensureAutosaveDirectory(campaignId);
+    const manifestContent = await readJsonFile(
+      `${campaignDirectory}/campaign.json`,
+    );
+    const manifest = parseManifest(JSON.parse(manifestContent), campaignId);
+    await readCollectionFiles(campaignDirectory, manifest);
+    await fileSystem.mkdir(snapshotsDirectory);
+
+    const snapshotDirectory = `${snapshotsDirectory}/${AUTOSAVE_DIRECTORY_NAME}`;
+    const snapshotStageDirectory = `${snapshotsDirectory}/${AUTOSAVE_STAGE_DIRECTORY}`;
+    const previousDirectory = `${snapshotsDirectory}/${AUTOSAVE_PREVIOUS_DIRECTORY}`;
+    try {
+      if (await fileSystem.exists(previousDirectory)) {
+        await fileSystem.remove(previousDirectory);
+      }
+      await fileSystem.mkdir(snapshotStageDirectory);
+      await copyCampaignContents(campaignDirectory, snapshotStageDirectory);
+      await fileSystem.writeTextFile(
+        `${snapshotStageDirectory}/save-info.json`,
+        JSON.stringify({
+          kind: "autosave",
+          name: "Auto save",
+          savedAt: new Date().toISOString(),
+        }),
+      );
+      if (await fileSystem.exists(snapshotDirectory)) {
+        await fileSystem.rename(snapshotDirectory, previousDirectory);
+      }
+      await fileSystem.rename(snapshotStageDirectory, snapshotDirectory);
+      try {
+        if (await fileSystem.exists(previousDirectory)) {
+          await fileSystem.remove(previousDirectory);
+        }
+      } catch (error) {
+        console.warn("Autosave was updated, but its previous copy could not be removed:", error);
+      }
+      return AUTOSAVE_DIRECTORY_NAME;
+    } catch (error) {
+      if (
+        !(await fileSystem.exists(snapshotDirectory)) &&
+        (await fileSystem.exists(previousDirectory))
+      ) {
+        await fileSystem.rename(previousDirectory, snapshotDirectory);
+      }
+      if (await fileSystem.exists(snapshotStageDirectory)) {
+        await fileSystem.remove(snapshotStageDirectory);
+      }
+      throw error;
+    }
+  }
+
+  async function addAssetsToZip(
+    zipWriter: ZipWriter<Blob>,
+    directory: string,
+    archiveDirectory: string,
+    currentUncompressedBytes: number,
+  ): Promise<number> {
+    let totalUncompressedBytes = currentUncompressedBytes;
+    const entries = await fileSystem.readDir(directory);
+    for (const entry of entries) {
+      const path = `${directory}/${entry.name}`;
+      const archivePath = `${archiveDirectory}/${entry.name}`;
+      validateArchivePath(archivePath, entry.isDirectory);
+      if (entry.isDirectory) {
+        totalUncompressedBytes = await addAssetsToZip(
+          zipWriter,
+          path,
+          archivePath,
+          totalUncompressedBytes,
+        );
+      } else {
+        const content = await fileSystem.readFile(path);
+        if (content.byteLength > MAX_ARCHIVE_ENTRY_BYTES) {
+          throw new Error(`Campaign asset "${archivePath}" exceeds the 100 MB file limit.`);
+        }
+        totalUncompressedBytes += content.byteLength;
+        if (totalUncompressedBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+          throw new Error("Campaign export exceeds the 500 MB expanded size limit.");
+        }
+        await zipWriter.add(
+          archivePath,
+          new Uint8ArrayReader(content),
+        );
+      }
+    }
+    return totalUncompressedBytes;
+  }
+
+  async function exportArchive(campaignId: string): Promise<Uint8Array> {
+    const campaign = await load(campaignId);
+    if (!campaign) {
+      throw new Error(`Campaign "${campaignId}" could not be found.`);
+    }
+
+    const campaignDirectory = `campaigns/${campaignId}`;
+    const zipWriter = new ZipWriter(new BlobWriter("application/zip"));
+    try {
+      let totalUncompressedBytes = 0;
+      for (const filename of [
+        "campaign.json",
+        ...Object.values(COLLECTION_FILES),
+      ]) {
+        const content = await fileSystem.readTextFile(
+          `${campaignDirectory}/${filename}`,
+        );
+        totalUncompressedBytes += new TextEncoder().encode(content).byteLength;
+        if (totalUncompressedBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+          throw new Error("Campaign export exceeds the 500 MB expanded size limit.");
+        }
+        await zipWriter.add(
+          filename,
+          new TextReader(content),
+        );
+      }
+
+      const assetsDirectory = `${campaignDirectory}/assets`;
+      if (await fileSystem.exists(assetsDirectory)) {
+        totalUncompressedBytes = await addAssetsToZip(
+          zipWriter,
+          assetsDirectory,
+          "assets",
+          totalUncompressedBytes,
+        );
+      }
+      const archive = await zipWriter.close();
+      const bytes = new Uint8Array(await archive.arrayBuffer());
+      if (bytes.byteLength > MAX_ARCHIVE_BYTES) {
+        throw new Error("Campaign export exceeds the 100 MB ZIP size limit.");
+      }
+      return bytes;
+    } catch (error) {
+      await zipWriter.close().catch(() => undefined);
+      throw new Error(`Failed to export campaign "${campaign.name}": ${describeError(error)}`);
+    }
+  }
+
+  async function importArchive(archiveBytes: Uint8Array): Promise<Campaign> {
+    if (archiveBytes.byteLength === 0 || archiveBytes.byteLength > MAX_ARCHIVE_BYTES) {
+      throw new Error("Campaign ZIP must be between 1 byte and 100 MB.");
+    }
+
+    const zipReader = new ZipReader(new Uint8ArrayReader(archiveBytes), {
+      strictness: "strict",
+    });
+    const archiveFiles = new Map<string, Uint8Array>();
+    let importedId: string | undefined;
+    let importDirectoryCreated = false;
+    try {
+      const entries = await zipReader.getEntries();
+      if (entries.length > MAX_ARCHIVE_ENTRIES) {
+        throw new Error(`Campaign ZIP contains more than ${MAX_ARCHIVE_ENTRIES} entries.`);
+      }
+
+      let totalUncompressedBytes = 0;
+      const seenPaths = new Set<string>();
+      for (const entry of entries) {
+        const path = validateArchivePath(entry.filename, entry.directory);
+        const pathKey = path.toLowerCase();
+        if (seenPaths.has(pathKey)) {
+          throw new Error(`Campaign ZIP contains duplicate path "${path}".`);
+        }
+        seenPaths.add(pathKey);
+        if (entry.symlink || entry.encrypted) {
+          throw new Error(`Campaign ZIP entry "${path}" is encrypted or a symbolic link.`);
+        }
+        if (entry.directory) {
+          if (entry.uncompressedSize !== 0) {
+            throw new Error(`Campaign ZIP folder "${path}" contains unexpected data.`);
+          }
+          if (path !== "assets" && !path.startsWith("assets/")) {
+            throw new Error(`Campaign ZIP contains an unexpected folder "${path}".`);
+          }
+          continue;
+        }
+        if (!Number.isSafeInteger(entry.uncompressedSize) || entry.uncompressedSize < 0 ||
+          entry.uncompressedSize > MAX_ARCHIVE_ENTRY_BYTES) {
+          throw new Error(`Campaign ZIP entry "${path}" exceeds the 100 MB file limit.`);
+        }
+        totalUncompressedBytes += entry.uncompressedSize;
+        if (totalUncompressedBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+          throw new Error("Campaign ZIP expands beyond the 500 MB import limit.");
+        }
+
+        const isRootFile =
+          path === "campaign.json" ||
+          Object.values(COLLECTION_FILES).includes(
+            path as (typeof COLLECTION_FILES)[CollectionName],
+          );
+        if (!isRootFile && !path.startsWith("assets/")) {
+          throw new Error(`Campaign ZIP contains an unexpected file "${path}".`);
+        }
+
+        const content = await entry.getData(new Uint8ArrayWriter());
+        if (content.byteLength !== entry.uncompressedSize) {
+          throw new Error(`Campaign ZIP entry "${path}" has an invalid size.`);
+        }
+        archiveFiles.set(path, content);
+      }
+
+      const manifestBytes = archiveFiles.get("campaign.json");
+      if (!manifestBytes) {
+        throw new Error('Campaign ZIP is missing "campaign.json".');
+      }
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let manifestValue: unknown;
+      try {
+        manifestValue = JSON.parse(decoder.decode(manifestBytes));
+      } catch (error) {
+        throw new Error(`Campaign ZIP manifest is invalid: ${describeError(error)}`);
+      }
+      if (!isRecord(manifestValue) || typeof manifestValue.id !== "string") {
+        throw new TypeError("Campaign ZIP manifest id is invalid.");
+      }
+      assertSafeId(manifestValue.id, "Campaign id");
+      const sourceManifest = parseManifest(manifestValue, manifestValue.id);
+
+      const parsedCollections: CampaignCollectionData = {} as CampaignCollectionData;
+      for (const [collection, filename] of Object.entries(sourceManifest.collections)) {
+        const bytes = archiveFiles.get(filename);
+        if (!bytes) {
+          throw new Error(`Campaign ZIP is missing "${filename}".`);
+        }
+        let value: unknown;
+        try {
+          value = JSON.parse(decoder.decode(bytes));
+        } catch (error) {
+          throw new Error(`Campaign ZIP collection "${filename}" is invalid: ${describeError(error)}`);
+        }
+        parsedCollections[collection as CollectionName] = value;
+      }
+
+      const assetPaths = new Set(
+        [...archiveFiles.keys()].filter((path) => path.startsWith("assets/")),
+      );
+      const assertAssetExists = (value: unknown, label: string) => {
+        if (typeof value !== "string" || !value.startsWith("assets/")) return;
+        validateRelativeAssetPath(value);
+        if (!assetPaths.has(value)) {
+          throw new Error(`${label} references missing campaign asset "${value}".`);
+        }
+      };
+      for (const scene of readArray<Scene>(
+        parsedCollections.scenes,
+        sourceManifest.collections.scenes,
+      )) {
+        assertAssetExists(scene.mapImage, `Scene "${scene.id}"`);
+      }
+      for (const actor of readArray<Actor>(
+        parsedCollections.actors,
+        sourceManifest.collections.actors,
+      )) {
+        assertAssetExists(actor.tokenImagePath, `Actor "${actor.id}"`);
+      }
+      for (const token of readArray<StoredTokenPlacement>(
+        parsedCollections.tokens,
+        sourceManifest.collections.tokens,
+      )) {
+        assertAssetExists(token.relativePath, `Token "${token.id}"`);
+      }
+
+      const newCampaignId = `campaign_${crypto.randomUUID()}`;
+      const importedManifest = { ...sourceManifest, id: newCampaignId };
+      const importedCampaign = await hydrateCampaign(
+        importedManifest,
+        parsedCollections,
+        resolveAssetUrl,
+      );
+      importedId = newCampaignId;
+      const assets = [...archiveFiles].filter(([path]) => path.startsWith("assets/"));
+      if (assets.length > 0) {
+        const campaignDirectory = `campaigns/${newCampaignId}`;
+        for (const [path, content] of assets) {
+          const target = `${campaignDirectory}/${path}`;
+          const parent = target.slice(0, target.lastIndexOf("/"));
+          importDirectoryCreated = true;
+          await fileSystem.mkdir(parent);
+          await fileSystem.writeFile(target, content);
+        }
+      }
+      importDirectoryCreated = true;
+      await save(importedCampaign);
+      return importedCampaign;
+    } catch (error) {
+      if (importedId && importDirectoryCreated) {
+        try {
+          await fileSystem.remove(`campaigns/${importedId}`);
+        } catch (cleanupError) {
+          throw new Error(
+            `Failed to import campaign: ${describeError(error)}. Failed to remove partial import: ${describeError(cleanupError)}`,
+          );
+        }
+      }
+      throw new Error(`Failed to import campaign ZIP: ${describeError(error)}`);
+    } finally {
+      await zipReader.close();
+    }
+  }
+
+  async function withSaveQueue<T>(
+    campaignId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const previousOperation = saveQueues.get(campaignId) ?? Promise.resolve();
+    const currentOperation = previousOperation
+      .catch(() => undefined)
+      .then(operation);
+    const queueEntry = currentOperation.then(
+      () => undefined,
+      () => undefined,
+    );
+    saveQueues.set(campaignId, queueEntry);
+    try {
+      return await currentOperation;
+    } finally {
+      if (saveQueues.get(campaignId) === queueEntry) {
+        saveQueues.delete(campaignId);
+      }
     }
   }
 
   async function save(campaignInput: Campaign): Promise<void> {
-    const previousSave = saveQueues.get(campaignInput.id) ?? Promise.resolve();
-    const currentSave = previousSave
-      .catch(() => undefined)
-      .then(() => saveCampaign(campaignInput));
-    saveQueues.set(campaignInput.id, currentSave);
-
-    try {
-      await currentSave;
-    } finally {
-      if (saveQueues.get(campaignInput.id) === currentSave) {
-        saveQueues.delete(campaignInput.id);
-      }
-    }
+    await withSaveQueue(campaignInput.id, () => saveCampaign(campaignInput));
   }
 
   async function saveCampaign(campaignInput: Campaign): Promise<void> {
@@ -605,67 +1194,19 @@ export function createCampaignStorage(
     const transactionPath = `${campaignDirectory}/${SAVE_TRANSACTION_FILENAME}`;
     const transactionTempPath = `${transactionPath}.tmp`;
     const stageDirectory = `${campaignDirectory}/${SAVE_STAGE_DIRECTORY}`;
-    let snapshotStageDirectory: string | undefined;
-    let snapshotDirectory: string | undefined;
     let transactionStarted = false;
-    let snapshotCreated = false;
     try {
+      await recoverInterruptedRestore(campaign.id);
       await recoverInterruptedSave(campaign.id);
       await cleanupTemporaryWrites(campaignDirectory);
 
-      let previousManifestContent: string | undefined;
-      let previousManifest: CampaignManifest | undefined;
-      let previousCollections: Record<CollectionName, string> | undefined;
-      if (await fileSystem.exists(manifestPath)) {
-        previousManifestContent = await readJsonFile(manifestPath);
-        previousManifest = parseManifest(
-          JSON.parse(previousManifestContent),
-          campaign.id,
-        );
-        previousCollections = await readCollectionFiles(
-          campaignDirectory,
-          previousManifest,
-        );
-      }
+      const campaignExists = await fileSystem.exists(manifestPath);
 
       await fileSystem.mkdir(`${campaignDirectory}/assets/maps`);
       await fileSystem.mkdir(`${campaignDirectory}/assets/tokens`);
 
-      if (previousManifest && previousManifestContent && previousCollections) {
-        await fileSystem.mkdir(snapshotsDirectory);
-        const existingSnapshots = await fileSystem.readDir(snapshotsDirectory);
-        const latestSnapshotNumber = existingSnapshots.reduce(
-          (latest, entry) =>
-            entry.isDirectory
-              ? Math.max(latest, getSnapshotNumber(entry.name) ?? 0)
-              : latest,
-          0,
-        );
-        if (!Number.isSafeInteger(latestSnapshotNumber + 1)) {
-          throw new Error("Campaign snapshot sequence has reached its limit.");
-        }
-        const snapshotId = formatSnapshotId(latestSnapshotNumber + 1);
-        snapshotDirectory = `${snapshotsDirectory}/${snapshotId}`;
-        snapshotStageDirectory = `${snapshotsDirectory}/.${snapshotId}.tmp`;
-        if (await fileSystem.exists(snapshotStageDirectory)) {
-          await fileSystem.remove(snapshotStageDirectory);
-        }
-        await fileSystem.mkdir(snapshotStageDirectory);
-        await fileSystem.writeTextFile(
-          `${snapshotStageDirectory}/campaign.json`,
-          previousManifestContent,
-        );
-        for (const [collection, filename] of Object.entries(
-          previousManifest.collections,
-        )) {
-          await fileSystem.writeTextFile(
-            `${snapshotStageDirectory}/${filename}`,
-            previousCollections[collection as CollectionName],
-          );
-        }
-        await fileSystem.rename(snapshotStageDirectory, snapshotDirectory);
-        snapshotCreated = true;
-
+      if (campaignExists) {
+        const snapshotId = await createAutosaveSnapshot(campaign.id);
         await fileSystem.writeTextFile(
           transactionTempPath,
           JSON.stringify({ snapshotId }),
@@ -724,17 +1265,8 @@ export function createCampaignStorage(
         if (await fileSystem.exists(stageDirectory)) {
           await fileSystem.remove(stageDirectory);
         }
-        if (
-          snapshotStageDirectory &&
-          (await fileSystem.exists(snapshotStageDirectory))
-        ) {
-          await fileSystem.remove(snapshotStageDirectory);
-        }
         if (await fileSystem.exists(transactionTempPath)) {
           await fileSystem.remove(transactionTempPath);
-        }
-        if (!transactionStarted && snapshotCreated && snapshotDirectory) {
-          await fileSystem.remove(snapshotDirectory);
         }
       } catch (cleanupError) {
         console.warn("Failed to clean up an incomplete campaign save:", cleanupError);
@@ -763,10 +1295,12 @@ export function createCampaignStorage(
 
     const campaignDirectory = `campaigns/${campaignId}`;
     const manifestPath = `${campaignDirectory}/campaign.json`;
+    await recoverInterruptedRestore(campaignId);
     await recoverInterruptedSave(campaignId);
     await cleanupTemporaryWrites(campaignDirectory);
 
     if (await fileSystem.exists(manifestPath)) {
+      await ensureAutosaveDirectory(campaignId);
       const content = await readJsonFile(manifestPath);
       const manifest = parseManifest(JSON.parse(content), campaignId);
       const entries = await Promise.all(
@@ -795,7 +1329,340 @@ export function createCampaignStorage(
     return null;
   }
 
-  return { load, save };
+  async function listSaves(campaignId: string): Promise<CampaignSaves> {
+    assertSafeId(campaignId, "Campaign id");
+    const pendingSave = saveQueues.get(campaignId);
+    if (pendingSave) await pendingSave.catch(() => undefined);
+    await recoverInterruptedRestore(campaignId);
+    await recoverInterruptedSave(campaignId);
+    const snapshotsDirectory = `campaigns/${campaignId}/snapshots`;
+    await ensureAutosaveDirectory(campaignId);
+    let autoSave: CampaignSaves["autoSave"] = null;
+    const autosaveDirectory = `${snapshotsDirectory}/${AUTOSAVE_DIRECTORY_NAME}`;
+    if (await fileSystem.exists(autosaveDirectory)) {
+      const infoPath = `${autosaveDirectory}/save-info.json`;
+      if (await fileSystem.exists(infoPath)) {
+        const info: unknown = JSON.parse(await readJsonFile(infoPath));
+        if (
+          !isRecord(info) ||
+          info.kind !== "autosave" ||
+          typeof info.savedAt !== "string"
+        ) {
+          throw new TypeError("Autosave metadata is invalid.");
+        }
+        autoSave = {
+          id: AUTOSAVE_DIRECTORY_NAME,
+          savedAt: info.savedAt,
+        };
+      } else {
+        const manifest = parseManifest(
+          JSON.parse(await readJsonFile(`${autosaveDirectory}/campaign.json`)),
+          campaignId,
+        );
+        autoSave = {
+          id: AUTOSAVE_DIRECTORY_NAME,
+          savedAt: manifest.updatedAt,
+        };
+      }
+    }
+
+    return {
+      autoSave,
+      manualSaves: await readManualSaveIndex(campaignId),
+    };
+  }
+
+  async function saveManualSnapshot(
+    campaignId: string,
+    slot: number,
+    name: string,
+    description?: string,
+  ): Promise<ManualCampaignSave> {
+    assertSafeId(campaignId, "Campaign id");
+    if (!Number.isInteger(slot) || slot < 1 || slot > MANUAL_SAVE_SLOT_COUNT) {
+      throw new RangeError(`Save slot must be between 1 and ${MANUAL_SAVE_SLOT_COUNT}.`);
+    }
+    const trimmedName = name.trim();
+    const trimmedDescription = description?.trim();
+    if (!trimmedName || trimmedName.length > 60) {
+      throw new TypeError("Save name must be between 1 and 60 characters.");
+    }
+    if (trimmedDescription && trimmedDescription.length > 500) {
+      throw new TypeError("Save description cannot exceed 500 characters.");
+    }
+
+    return withSaveQueue(campaignId, async () => {
+      await recoverInterruptedRestore(campaignId);
+      await recoverInterruptedSave(campaignId);
+      const campaignDirectory = `campaigns/${campaignId}`;
+      const manifestPath = `${campaignDirectory}/campaign.json`;
+      if (!(await fileSystem.exists(manifestPath))) {
+        throw new Error(`Campaign "${campaignId}" does not exist.`);
+      }
+      const manifestContent = await readJsonFile(manifestPath);
+      const manifest = parseManifest(
+        JSON.parse(manifestContent),
+        campaignId,
+      );
+      await readCollectionFiles(campaignDirectory, manifest);
+      const manualRoot = `${campaignDirectory}/snapshots/manual`;
+      const slotDirectory = `${manualRoot}/${getManualSlotDirectory(slot)}`;
+      const snapshotId = `manual-${Date.now()}_${crypto.randomUUID()}`;
+      const stageDirectory = `${slotDirectory}/.stage-${snapshotId}`;
+      const snapshotDirectory = `${slotDirectory}/${snapshotId}`;
+      const indexPath = `${manualRoot}/index.json`;
+      const temporaryIndexPath = `${indexPath}.tmp-${snapshotId}`;
+      let committed = false;
+
+      try {
+        await fileSystem.mkdir(stageDirectory);
+        await copyCampaignContents(campaignDirectory, stageDirectory);
+
+        const saveInfo: ManualCampaignSave = {
+          slot,
+          snapshotId,
+          name: trimmedName,
+          description: trimmedDescription || undefined,
+          savedAt: new Date().toISOString(),
+        };
+        await fileSystem.writeTextFile(
+          `${stageDirectory}/save-info.json`,
+          JSON.stringify(saveInfo, null, 2),
+        );
+        await fileSystem.rename(stageDirectory, snapshotDirectory);
+
+        const currentSaves = await readManualSaveIndex(campaignId);
+        const previousSave = currentSaves.find((save) => save.slot === slot);
+        const updatedSaves = [
+          ...currentSaves.filter((save) => save.slot !== slot),
+          saveInfo,
+        ].sort((left, right) => left.slot - right.slot);
+        await fileSystem.writeTextFile(
+          temporaryIndexPath,
+          JSON.stringify(updatedSaves, null, 2),
+        );
+        await fileSystem.rename(temporaryIndexPath, indexPath);
+        committed = true;
+
+        if (previousSave) {
+          try {
+            await fileSystem.remove(
+              `${slotDirectory}/${previousSave.snapshotId}`,
+            );
+          } catch (error) {
+            console.warn("Save slot was overwritten, but the prior copy could not be removed:", error);
+          }
+        }
+        return saveInfo;
+      } catch (error) {
+        try {
+          if (await fileSystem.exists(stageDirectory)) {
+            await fileSystem.remove(stageDirectory);
+          }
+          if (!committed && (await fileSystem.exists(snapshotDirectory))) {
+            await fileSystem.remove(snapshotDirectory);
+          }
+          if (await fileSystem.exists(temporaryIndexPath)) {
+            await fileSystem.remove(temporaryIndexPath);
+          }
+        } catch (cleanupError) {
+          console.warn("Failed to clean up an incomplete manual save:", cleanupError);
+        }
+        throw new Error(`Failed to save campaign slot ${slot}: ${describeError(error)}`);
+      }
+    });
+  }
+
+  async function restoreCampaignSnapshot(
+    campaignId: string,
+    snapshotDirectory: string,
+  ): Promise<Campaign> {
+    return withSaveQueue(campaignId, async () => {
+      await recoverInterruptedRestore(campaignId);
+      await recoverInterruptedSave(campaignId);
+
+      const campaignDirectory = `campaigns/${campaignId}`;
+      const manifestContent = await readJsonFile(
+        `${snapshotDirectory}/campaign.json`,
+      );
+      const manifest = parseManifest(JSON.parse(manifestContent), campaignId);
+      const snapshotCollections = await readCollectionFiles(
+        snapshotDirectory,
+        manifest,
+      );
+      const collections = parseCollectionContents(snapshotCollections);
+      const restoredCampaign = await hydrateCampaign(
+        manifest,
+        collections,
+        resolveAssetUrl,
+      );
+      const restoreStage = `${campaignDirectory}/${RESTORE_STAGE_DIRECTORY}`;
+      const transactionPath = `${campaignDirectory}/${RESTORE_TRANSACTION_FILENAME}`;
+      const transactionTempPath = `${transactionPath}.tmp`;
+      let rollbackSnapshotId: string | undefined;
+
+      try {
+        if (await fileSystem.exists(restoreStage)) {
+          await fileSystem.remove(restoreStage);
+        }
+        await fileSystem.mkdir(restoreStage);
+        await copyCampaignContents(
+          snapshotDirectory,
+          restoreStage,
+          new Set(["save-info.json"]),
+        );
+
+        const snapshotAssetsDirectory = `${snapshotDirectory}/assets`;
+        const stagedAssetsDirectory = `${restoreStage}/assets`;
+        const currentAssetsDirectory = `${campaignDirectory}/assets`;
+        if (
+          !(await fileSystem.exists(snapshotAssetsDirectory)) &&
+          (await fileSystem.exists(currentAssetsDirectory))
+        ) {
+          await copyDirectoryContents(
+            currentAssetsDirectory,
+            stagedAssetsDirectory,
+          );
+        }
+
+        for (const assetPath of getReferencedAssetPaths(collections)) {
+          const stagedAssetPath = `${restoreStage}/${assetPath}`;
+          if (await fileSystem.exists(stagedAssetPath)) continue;
+          const currentAssetPath = `${campaignDirectory}/${assetPath}`;
+          if (!(await fileSystem.exists(currentAssetPath))) {
+            throw new Error(
+              `Campaign save is missing referenced asset "${assetPath}".`,
+            );
+          }
+          const parentDirectory = stagedAssetPath.slice(
+            0,
+            stagedAssetPath.lastIndexOf("/"),
+          );
+          await fileSystem.mkdir(parentDirectory);
+          await fileSystem.writeFile(
+            stagedAssetPath,
+            await fileSystem.readFile(currentAssetPath),
+          );
+        }
+
+        rollbackSnapshotId = await createAutosaveSnapshot(campaignId);
+        await fileSystem.writeTextFile(
+          transactionTempPath,
+          JSON.stringify({ snapshotId: rollbackSnapshotId }),
+        );
+        await fileSystem.rename(transactionTempPath, transactionPath);
+
+        await clearCampaignContents(
+          campaignDirectory,
+          new Set([
+            "snapshots",
+            RESTORE_STAGE_DIRECTORY,
+            RESTORE_TRANSACTION_FILENAME,
+          ]),
+        );
+        await copyCampaignContents(restoreStage, campaignDirectory);
+        await fileSystem.remove(restoreStage);
+        await fileSystem.remove(transactionPath);
+
+        try {
+          await pruneSnapshots(`${campaignDirectory}/snapshots`);
+        } catch (error) {
+          console.warn(
+            "Campaign was restored, but old autosaves could not be cleaned up:",
+            error,
+          );
+        }
+        return restoredCampaign;
+      } catch (error) {
+        let recoveryError: unknown;
+        if (await fileSystem.exists(transactionPath)) {
+          try {
+            await recoverInterruptedRestore(campaignId);
+          } catch (caughtError) {
+            recoveryError = caughtError;
+          }
+        } else if (await fileSystem.exists(restoreStage)) {
+          try {
+            await fileSystem.remove(restoreStage);
+          } catch (cleanupError) {
+            console.warn("Failed to clean up an incomplete campaign restore:", cleanupError);
+          }
+        }
+        if (await fileSystem.exists(transactionTempPath)) {
+          try {
+            await fileSystem.remove(transactionTempPath);
+          } catch (cleanupError) {
+            console.warn("Failed to clean up a restore journal temporary file:", cleanupError);
+          }
+        }
+
+        if (rollbackSnapshotId && !recoveryError) {
+          try {
+            await pruneSnapshots(`${campaignDirectory}/snapshots`);
+          } catch (cleanupError) {
+            console.warn("Failed to clean up old autosaves after a restore failure:", cleanupError);
+          }
+        }
+        if (recoveryError) {
+          throw new Error(
+            `Failed to restore campaign "${campaignId}": ${describeError(error)}. ${describeError(recoveryError)}`,
+          );
+        }
+        throw new Error(
+          `Failed to restore campaign "${campaignId}": ${describeError(error)}`,
+        );
+      }
+    });
+  }
+
+  async function restoreManualSave(
+    campaignId: string,
+    slot: number,
+  ): Promise<Campaign> {
+    assertSafeId(campaignId, "Campaign id");
+    if (!Number.isInteger(slot) || slot < 1 || slot > MANUAL_SAVE_SLOT_COUNT) {
+      throw new RangeError(`Save slot must be between 1 and ${MANUAL_SAVE_SLOT_COUNT}.`);
+    }
+    const pendingSave = saveQueues.get(campaignId);
+    if (pendingSave) await pendingSave.catch(() => undefined);
+    await recoverInterruptedRestore(campaignId);
+    await recoverInterruptedSave(campaignId);
+
+    const save = (await readManualSaveIndex(campaignId)).find(
+      (entry) => entry.slot === slot,
+    );
+    if (!save) throw new Error(`Campaign save slot ${slot} is empty.`);
+
+    return restoreCampaignSnapshot(
+      campaignId,
+      `campaigns/${campaignId}/snapshots/manual/${getManualSlotDirectory(slot)}/${save.snapshotId}`,
+    );
+  }
+
+  async function restoreAutoSave(campaignId: string): Promise<Campaign> {
+    assertSafeId(campaignId, "Campaign id");
+    const pendingSave = saveQueues.get(campaignId);
+    if (pendingSave) await pendingSave.catch(() => undefined);
+    await recoverInterruptedRestore(campaignId);
+    await recoverInterruptedSave(campaignId);
+    const { autoSave } = await listSaves(campaignId);
+    if (!autoSave) throw new Error("This campaign has no autosave to load.");
+    return restoreCampaignSnapshot(
+      campaignId,
+      `campaigns/${campaignId}/snapshots/${autoSave.id}`,
+    );
+  }
+
+  return {
+    exportArchive,
+    importArchive,
+    listSaves,
+    saveManualSnapshot,
+    restoreManualSave,
+    restoreAutoSave,
+    load,
+    save,
+  };
 }
 
 export const campaignStorage = createCampaignStorage();

@@ -23,7 +23,8 @@
         "enable": true,
         "scope": [
           "$APPDATA/campaigns/*/assets/maps/*",
-          "$APPDATA/campaigns/*/assets/tokens/*"
+          "$APPDATA/campaigns/*/assets/tokens/*",
+          "$APPDATA/campaigns/*/assets/restored/*/*"
         ]
       }
     }

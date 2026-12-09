@@ -29,6 +29,7 @@ function App() {
     handleSelectCampaign,
     handleDeleteCampaign,
     handleUpdateCampaign,
+    handleCampaignRestored,
     handleEditCampaign,
     handleBackToCampaigns,
   } = useCampaigns();
@@ -99,6 +100,7 @@ function App() {
             <CampaignDashboard
               campaign={activeCampaign}
               onUpdateCampaign={handleUpdateCampaign}
+              onCampaignRestored={handleCampaignRestored}
               onBack={handleBackToCampaigns}
             />
           ) : (
