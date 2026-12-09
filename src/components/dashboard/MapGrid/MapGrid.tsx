@@ -14,6 +14,11 @@ import { useEffect, useRef, useState } from "react";
 import { calculateMovementDistance } from "@/utils/movement";
 import { GridPosition } from "@/types/movement";
 import ModeToggle from "@/components/dashboard/ModeToggle/ModeToggle";
+import { confirm } from "@tauri-apps/plugin-dialog";
+import {
+  InitiativeTracker,
+  type InitiativeCombatant,
+} from "@/components/dashboard/MapGrid/InitiativeTracker";
 
 interface MapGridProps {
   rows: number;
@@ -31,6 +36,7 @@ interface MapGridProps {
   onSelectToken: (tokenId: string | null) => void;
 
   onMoveToken: (tokenId: string, row: number, col: number) => void;
+  onCombatModeChange: (combatMode: boolean) => void;
 }
 
 export function MapGrid({
@@ -47,6 +53,7 @@ export function MapGrid({
   selectedTokenId,
   onSelectToken,
   onMoveToken,
+  onCombatModeChange,
 }: MapGridProps) {
   const [movementPath, setMovementPath] = useState<GridPosition[]>([]);
   const [isMoving, setIsMoving] = useState(false);
@@ -61,9 +68,18 @@ export function MapGrid({
   >({});
 
   const [toggleCombatMode, setToggleCombatMode] = useState(false);
+  const [initiativeActiveTokenId, setInitiativeActiveTokenId] = useState<
+    string | null
+  >(null);
 
   const animationResolvers = useRef<Record<string, () => void>>({});
   const actorById = new Map(actors.map((actor) => [actor.id, actor]));
+  const initiativeCombatants: InitiativeCombatant[] = tokens.flatMap((token) => {
+    if (token.type === "object" || !token.actorId) return [];
+
+    const actor = actorById.get(token.actorId);
+    return actor ? [{ actor, token }] : [];
+  });
 
   const selectedToken = getSelectedToken();
 
@@ -200,12 +216,32 @@ export function MapGrid({
         token.id !== movingTokenId && token.row === row && token.col === col,
     );
   }
-  function handleCombatModeChange(combatMode: boolean) {
-    setToggleCombatMode(combatMode);
+  function endCombatMode() {
+    setToggleCombatMode(false);
+    onCombatModeChange(false);
+    setInitiativeActiveTokenId(null);
+    onHoverActor(null);
+    onSelectToken(null);
+    setMovementPath([]);
+  }
 
-    if (!combatMode) {
-      onSelectToken(null);
-      setMovementPath([]);
+  async function handleCombatModeChange(combatMode: boolean) {
+    if (combatMode) {
+      setToggleCombatMode(true);
+      onCombatModeChange(true);
+      return;
+    }
+
+    const shouldLeaveCombat = await confirm(
+      "Switching to Exploration Mode will end this combat and discard its initiative order. Continue?",
+      {
+        title: "Leave Combat Mode",
+        kind: "warning",
+      },
+    );
+
+    if (shouldLeaveCombat) {
+      endCombatMode();
     }
   }
 
@@ -260,6 +296,7 @@ export function MapGrid({
       h="100%"
       justify="center"
       align="center"
+      pos="relative"
       style={{
         overflow: "auto",
       }}
@@ -286,10 +323,20 @@ export function MapGrid({
           />
         </Box>
 
+        {toggleCombatMode && (
+          <InitiativeTracker
+            combatants={initiativeCombatants}
+            hoveredActorId={hoveredActorId}
+            onHoverActor={onHoverActor}
+            onActiveTokenChange={setInitiativeActiveTokenId}
+            onEndCombat={endCombatMode}
+          />
+        )}
+
         {toggleCombatMode && selectedToken && (
           <Box
             pos="absolute"
-            top={10}
+            bottom={10}
             left={10}
             style={{
               zIndex: 10,
@@ -298,9 +345,7 @@ export function MapGrid({
               borderRadius: "6px",
             }}
           >
-            <Text c="white">
-              Distance: {distanceTravelled} ft
-            </Text>
+            <Text c="white">Distance: {distanceTravelled} ft</Text>
           </Box>
         )}
 
@@ -361,6 +406,9 @@ export function MapGrid({
                                 token={token}
                                 actor={actor}
                                 selected={selectedTokenId === token.id}
+                                initiativeActive={
+                                  initiativeActiveTokenId === token.id
+                                }
                                 highlighted={
                                   Boolean(actor) &&
                                   hoveredActorId === actor?.id
@@ -396,6 +444,12 @@ export function MapGrid({
                             <Menu.Item
                               color="red"
                               leftSection={<TrashIcon />}
+                              disabled={toggleCombatMode && Boolean(actor)}
+                              title={
+                                toggleCombatMode && actor
+                                  ? "Exit Combat Mode to remove this actor from the scene."
+                                  : undefined
+                              }
                               onClick={() => onDeleteToken(token.id)}
                             >
                               Delete token

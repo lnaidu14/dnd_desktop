@@ -10,6 +10,7 @@ interface PlacedTokenProps {
   isNew?: boolean;
   selected?: boolean;
   highlighted?: boolean;
+  initiativeActive?: boolean;
   onSelect?: () => void;
   onActorHover?: (actorId: string | null) => void;
   visualOffset?: {
@@ -25,6 +26,7 @@ export function PlacedToken({
   isNew = false,
   selected = false,
   highlighted = false,
+  initiativeActive = false,
   onSelect,
   onActorHover,
   visualOffset,
@@ -63,6 +65,7 @@ export function PlacedToken({
         isNew ? "token-placement" : ""
       }`}
       data-highlighted={highlighted ? "true" : undefined}
+      data-initiative-active={initiativeActive ? "true" : undefined}
       animate={{
         x: visualOffset?.x ?? 0,
         y: visualOffset?.y ?? 0,
@@ -75,7 +78,9 @@ export function PlacedToken({
         opacity: isDragging ? 0 : 1,
         boxShadow: selected
           ? "0 0 0 3px #228be6, 0 0 14px rgba(34, 139, 230, 0.8)"
-          : undefined,
+          : initiativeActive
+            ? "0 0 0 3px #fab005, 0 0 14px rgba(250, 176, 5, 0.7)"
+            : undefined,
         outline: highlighted ? "3px solid #facc15" : undefined,
         outlineOffset: highlighted ? 2 : undefined,
       }}

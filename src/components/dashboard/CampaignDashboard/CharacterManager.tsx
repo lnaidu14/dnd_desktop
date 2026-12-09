@@ -40,6 +40,7 @@ interface CharacterManagerProps {
   onSelectActor: (actorId: string | null) => void;
   hoveredActorId: string | null;
   onHoverActor: (actorId: string | null) => void;
+  isCombatMode: boolean;
   tokenImages: Token[];
   canPlaceOnScene: boolean;
   onImportToken: () => Promise<Token | null>;
@@ -175,6 +176,7 @@ export default function CharacterManager({
   onSelectActor,
   hoveredActorId,
   onHoverActor,
+  isCombatMode,
   tokenImages,
   canPlaceOnScene,
   onImportToken,
@@ -371,6 +373,15 @@ export default function CharacterManager({
   }
 
   async function handleSubmit(values: ActorFormValues) {
+    if (isCombatMode && !editingActorId) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor creation paused",
+        message: "Exit Combat Mode before creating or duplicating actors.",
+      });
+      return;
+    }
+
     const existingActor = editingActorId
       ? actors.find((actor) => actor.id === editingActorId)
       : undefined;
@@ -462,6 +473,15 @@ export default function CharacterManager({
   }
 
   async function handleDeleteActor(actor: Actor) {
+    if (isCombatMode) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor deletion paused",
+        message: "Exit Combat Mode before deleting actors.",
+      });
+      return;
+    }
+
     try {
       if (await onDeleteActor(actor)) {
         onSelectActor(null);
@@ -477,6 +497,15 @@ export default function CharacterManager({
   }
 
   async function handlePlaceActor(actor: Actor) {
+    if (isCombatMode) {
+      notifications.show({
+        color: "yellow",
+        title: "Actor placement paused",
+        message: "Exit Combat Mode before placing actors on the scene.",
+      });
+      return;
+    }
+
     try {
       const placed = await onPlaceActor(actor);
       if (!placed) {
@@ -501,10 +530,17 @@ export default function CharacterManager({
       <Stack h="100%" p="sm" gap="sm">
         <Button
           size="sm"
+          disabled={isCombatMode}
           onClick={openCreateForm}
         >
           New actor
         </Button>
+        {isCombatMode && (
+          <Text size="xs" c="dimmed">
+            Creating, duplicating, deleting, and placing actors is paused during
+            combat. Existing actors remain editable.
+          </Text>
+        )}
         <TextInput
           aria-label="Search actors"
           placeholder="Search actors"
@@ -659,6 +695,7 @@ export default function CharacterManager({
                       size="xs"
                       variant="default"
                       aria-label="Duplicate actor"
+                      disabled={isCombatMode}
                       onClick={() => openDuplicateForm(selectedActor)}
                     >
                       Duplicate
@@ -668,6 +705,7 @@ export default function CharacterManager({
                       color="red"
                       variant="light"
                       aria-label="Delete actor"
+                      disabled={isCombatMode}
                       onClick={() => void handleDeleteActor(selectedActor)}
                     >
                       Delete
@@ -677,6 +715,7 @@ export default function CharacterManager({
                     <Button
                       size="xs"
                       variant="light"
+                      disabled={isCombatMode}
                       onClick={() => void handlePlaceActor(selectedActor)}
                     >
                       Place token on current scene
@@ -968,11 +1007,13 @@ export default function CharacterManager({
                 <Checkbox
                   label="Place token on the active scene"
                   description={
-                    canPlaceOnScene
-                      ? "The actor will also be placed in the first available grid cell."
-                      : "Select a scene with a map before placing a token."
+                      isCombatMode
+                        ? "Exit Combat Mode before placing an actor."
+                        : canPlaceOnScene
+                          ? "The actor will also be placed in the first available grid cell."
+                          : "Select a scene with a map before placing a token."
                   }
-                  disabled={!canPlaceOnScene}
+                    disabled={!canPlaceOnScene || isCombatMode}
                   checked={form.values.placeOnScene}
                   onChange={(event) =>
                     form.setFieldValue(
@@ -989,11 +1030,19 @@ export default function CharacterManager({
                 {...form.getInputProps("description")}
               />
               <Textarea label="Notes" rows={2} {...form.getInputProps("notes")} />
+              {isCombatMode && !editingActorId && (
+                <Text size="sm" c="yellow">
+                  Creating or duplicating actors is disabled during combat.
+                </Text>
+              )}
               <Group justify="flex-end">
                 <Button variant="default" onClick={closeForm} type="button">
                   Cancel
                 </Button>
-                <Button type="submit">
+                <Button
+                  type="submit"
+                  disabled={isCombatMode && !editingActorId}
+                >
                   {editingActorId
                     ? "Save changes"
                     : duplicatingActorId

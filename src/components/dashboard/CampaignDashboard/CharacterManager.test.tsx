@@ -26,6 +26,7 @@ function renderManager(
     onSelectActor: vi.fn(),
     hoveredActorId: null,
     onHoverActor: vi.fn(),
+    isCombatMode: false,
     tokenImages: [],
     canPlaceOnScene: false,
     onImportToken: vi.fn().mockResolvedValue(null),
@@ -78,6 +79,57 @@ async function chooseActorType(
 }
 
 describe("CharacterManager", () => {
+  test("keeps actor editing available but pauses roster changes during combat", async () => {
+    const user = userEvent.setup();
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [],
+      spells: [],
+      conditions: [],
+    };
+
+    renderManager({
+      actors: [character],
+      selectedActorId: character.id,
+      canPlaceOnScene: true,
+      isCombatMode: true,
+    });
+
+    expect(screen.getByRole("button", { name: "New actor" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit actor" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Duplicate actor" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete actor" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Place token on current scene" }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Edit actor" }));
+    expect(await screen.findByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
   test("creates a character with common and character-specific sheet fields", async () => {
     const user = userEvent.setup();
     const props = renderManager();
