@@ -61,7 +61,10 @@ function createCombatant(
   return { actor, token };
 }
 
-function renderTracker(combatants: InitiativeCombatant[]) {
+function renderTracker(
+  combatants: InitiativeCombatant[],
+  onUpdateActor = vi.fn().mockResolvedValue(true),
+) {
   return render(
     <MantineProvider>
       <InitiativeTracker
@@ -69,6 +72,7 @@ function renderTracker(combatants: InitiativeCombatant[]) {
         hoveredActorId={null}
         onHoverActor={vi.fn()}
         onActiveTokenChange={vi.fn()}
+        onUpdateActor={onUpdateActor}
         onEndCombat={vi.fn()}
       />
     </MantineProvider>,
@@ -76,6 +80,61 @@ function renderTracker(combatants: InitiativeCombatant[]) {
 }
 
 describe("InitiativeTracker", () => {
+  test("opens combat actions and applies damage, healing, temp HP, and statuses", async () => {
+    const user = userEvent.setup();
+    const aria = createCharacter("actor-aria", "Aria", 3);
+    aria.hitPoints = { current: 10, maximum: 10, temporary: 5 };
+    const onUpdateActor = vi.fn().mockResolvedValue(true);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    renderTracker([createCombatant(aria, "token-aria")], onUpdateActor);
+
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByTestId("initiative-card-token-aria"));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: /Aria - Combat actions/,
+    });
+    expect(dialog).toBeInTheDocument();
+    const dialogTextboxes = within(dialog).getAllByRole("textbox");
+    await user.clear(dialogTextboxes[0]);
+    await user.type(dialogTextboxes[0], "3");
+    await user.click(screen.getByRole("button", { name: "Damage" }));
+
+    expect(onUpdateActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hitPoints: { current: 10, maximum: 10, temporary: 2 },
+      }),
+    );
+
+    const updatedDialogTextboxes = within(dialog).getAllByRole("textbox");
+    await user.clear(updatedDialogTextboxes[1]);
+    await user.type(updatedDialogTextboxes[1], "7");
+    await user.click(screen.getByRole("button", { name: "Set temporary HP" }));
+
+    await user.type(
+      within(dialog).getByPlaceholderText("Haste, Poisoned..."),
+      "Haste",
+    );
+    await user.type(
+      within(dialog).getByPlaceholderText("Optional details"),
+      "Extra action",
+    );
+    await user.click(screen.getByRole("button", { name: "Add status effect" }));
+
+    expect(onUpdateActor).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conditions: [
+          expect.objectContaining({
+            name: "Haste",
+            description: "Extra action",
+            durationType: "turns",
+            remainingDuration: 1,
+          }),
+        ],
+      }),
+    );
+  });
+
   test("rolls d20 plus each actor's initiative bonus and advances rounds", async () => {
     const user = userEvent.setup();
     const aria = createCharacter("actor-aria", "Aria", 3);
@@ -144,6 +203,46 @@ describe("InitiativeTracker", () => {
 
     await user.click(screen.getByRole("button", { name: "Next turn" }));
     expect(screen.getByText("Round 2")).toBeInTheDocument();
+  });
+
+  test("keeps a turn effect active until the affected combatant ends its turn", async () => {
+    const user = userEvent.setup();
+    const aria = createCharacter("actor-aria", "Aria", 3);
+    const goblin = createCharacter("actor-goblin", "Goblin", 0);
+    goblin.conditions = [
+      {
+        id: "condition-haste",
+        name: "Haste",
+        durationType: "turns",
+        remainingDuration: 1,
+      },
+    ];
+    const onUpdateActor = vi.fn().mockResolvedValue(true);
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    renderTracker(
+      [
+        createCombatant(aria, "token-aria"),
+        createCombatant(goblin, "token-goblin"),
+      ],
+      onUpdateActor,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    expect(screen.getByText("Haste")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    expect(
+      onUpdateActor.mock.calls.some(([actor]) => actor.id === goblin.id),
+    ).toBe(false);
+    expect(screen.getByText("Haste")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    expect(onUpdateActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: goblin.id,
+        conditions: [],
+      }),
+    );
   });
 
   test("manual reordering changes turn order without changing the active combatant", async () => {

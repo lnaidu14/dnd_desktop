@@ -1,7 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
+  addActorCondition,
+  applyDamage,
+  applyHealing,
+  decrementActorRoundConditions,
+  decrementActorTurnConditions,
   deleteCampaignActor,
   normalizeCampaign,
+  removeActorCondition,
+  setTemporaryHitPoints,
   updateCampaignActor,
 } from "./campaigns";
 
@@ -98,6 +105,99 @@ describe("normalizeCampaign", () => {
   });
 
   describe("campaign actor updates", () => {
+    test("applies damage to temporary HP before current HP", () => {
+      const campaign = makeCampaignWithActor();
+      const actor = {
+        ...campaign.actors[0],
+        hitPoints: { current: 8, maximum: 10, temporary: 5 },
+      };
+
+      expect(applyDamage(actor, 7).hitPoints).toEqual({
+        current: 6,
+        maximum: 10,
+        temporary: 0,
+      });
+    });
+
+    test("heals without exceeding maximum HP", () => {
+      const campaign = makeCampaignWithActor();
+      const actor = {
+        ...campaign.actors[0],
+        hitPoints: { current: 7, maximum: 10, temporary: 2 },
+      };
+
+      expect(applyHealing(actor, 5).hitPoints).toEqual({
+        current: 10,
+        maximum: 10,
+        temporary: 2,
+      });
+    });
+
+    test("sets temporary HP and manages turn and round status durations", () => {
+      const campaign = makeCampaignWithActor();
+      const actor = {
+        ...campaign.actors[0],
+        hitPoints: { current: 8, maximum: 10, temporary: 0 },
+      };
+      const withTemporaryHp = setTemporaryHitPoints(actor, 4);
+      expect(withTemporaryHp.hitPoints.temporary).toBe(4);
+
+      const turnEffect = addActorCondition(actor, {
+        name: "Haste",
+        durationType: "turns",
+        remainingDuration: 2,
+      });
+      expect(decrementActorTurnConditions(turnEffect).conditions).toHaveLength(1);
+      expect(
+        decrementActorTurnConditions(
+          decrementActorTurnConditions(turnEffect),
+        ).conditions,
+      ).toHaveLength(0);
+
+      const roundEffect = addActorCondition(actor, {
+        name: "Fear",
+        durationType: "rounds",
+        remainingDuration: 1,
+      });
+      expect(decrementActorRoundConditions(roundEffect).conditions).toHaveLength(
+        0,
+      );
+
+      const removable = addActorCondition(actor, {
+        name: "Bless",
+        durationType: "indefinite",
+      });
+      expect(
+        removeActorCondition(removable, removable.conditions[0].id).conditions,
+      ).toHaveLength(0);
+    });
+
+    test("turn effects end after the affected combatant finishes their own turn", () => {
+      const campaign = makeCampaignWithActor();
+      const goblin = {
+        ...campaign.actors[0],
+        conditions: [],
+      };
+      const hurriedGoblin = addActorCondition(goblin, {
+        name: "Haste",
+        durationType: "turns",
+        remainingDuration: 1,
+      });
+
+      expect(hurriedGoblin.conditions).toHaveLength(1);
+
+      const aria = {
+        ...goblin,
+        id: "actor-aria",
+        name: "Aria",
+      };
+      expect(decrementActorTurnConditions(aria).conditions).toHaveLength(0);
+
+      expect(
+        decrementActorTurnConditions(hurriedGoblin).conditions,
+      ).toHaveLength(0);
+    });
+
     test("syncs actor name and token art across all scene placements", () => {
       const campaign = makeCampaignWithActor();
       const actor = campaign.actors[0];
