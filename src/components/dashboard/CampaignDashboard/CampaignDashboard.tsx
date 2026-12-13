@@ -1300,6 +1300,7 @@ export function CampaignDashboard({
                   onSelectToken={setSelectedTokenId}
                   onMoveToken={handleMoveToken}
                   onCombatModeChange={setIsCombatMode}
+                  onUpdateActor={handleUpdateActor}
                 />
               ) : (
                 <Flex h="100%" w="100%" align="center" justify="center">

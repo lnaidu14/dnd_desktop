@@ -37,6 +37,7 @@ interface MapGridProps {
 
   onMoveToken: (tokenId: string, row: number, col: number) => void;
   onCombatModeChange: (combatMode: boolean) => void;
+  onUpdateActor: (actor: Actor) => Promise<boolean>;
 }
 
 export function MapGrid({
@@ -54,6 +55,7 @@ export function MapGrid({
   onSelectToken,
   onMoveToken,
   onCombatModeChange,
+  onUpdateActor,
 }: MapGridProps) {
   const [movementPath, setMovementPath] = useState<GridPosition[]>([]);
   const [isMoving, setIsMoving] = useState(false);
@@ -329,6 +331,7 @@ export function MapGrid({
             hoveredActorId={hoveredActorId}
             onHoverActor={onHoverActor}
             onActiveTokenChange={setInitiativeActiveTokenId}
+            onUpdateActor={onUpdateActor}
             onEndCombat={endCombatMode}
           />
         )}

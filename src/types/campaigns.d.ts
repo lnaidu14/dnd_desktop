@@ -87,6 +87,8 @@ export interface Condition {
   sourceActorId?: string;
   startedAt?: string;
   durationRounds?: number;
+  durationType?: "turns" | "rounds" | "indefinite";
+  remainingDuration?: number;
 }
 
 export interface ActorBase {

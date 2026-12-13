@@ -113,6 +113,11 @@ export function PlacedToken({
               ? ` (+${actor.hitPoints.temporary})`
               : ""}
           </span>
+          {actor.conditions.length > 0 && (
+            <span className="token-label-statuses">
+              {actor.conditions.map((condition) => condition.name).join(", ")}
+            </span>
+          )}
         </div>
       )}
     </motion.div>

@@ -54,6 +54,18 @@
   line-height: 1.15;
 }
 
+.token-label-statuses {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  margin-top: 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  line-height: 1.15;
+  color: #fde68a;
+}
+
 .placed-token:hover .token-label,
 .token-card:hover .token-label {
   max-width: min(220px, calc(100vw - 16px));
