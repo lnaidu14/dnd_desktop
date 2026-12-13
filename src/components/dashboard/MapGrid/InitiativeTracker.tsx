@@ -4,19 +4,32 @@ import {
   Box,
   Button,
   Checkbox,
+  Divider,
   Flex,
   Group,
   Image,
   Modal,
+  NumberInput,
   ScrollArea,
+  Select,
   Stack,
   Text,
+  TextInput,
   Tooltip,
 } from "@mantine/core";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { Actor, Token } from "@/types/campaigns";
 import { rollDice } from "@/utils/dice";
+import {
+  addActorCondition,
+  applyDamage,
+  applyHealing,
+  decrementActorRoundConditions,
+  decrementActorTurnConditions,
+  removeActorCondition,
+  setTemporaryHitPoints as setActorTemporaryHitPoints,
+} from "@/utils/campaigns";
 
 export interface InitiativeCombatant {
   actor: Actor;
@@ -39,6 +52,7 @@ interface InitiativeTrackerProps {
   hoveredActorId: string | null;
   onHoverActor: (actorId: string | null) => void;
   onActiveTokenChange: (tokenId: string | null) => void;
+  onUpdateActor: (actor: Actor) => Promise<boolean>;
   onEndCombat: () => void;
 }
 
@@ -47,6 +61,7 @@ export function InitiativeTracker({
   hoveredActorId,
   onHoverActor,
   onActiveTokenChange,
+  onUpdateActor,
   onEndCombat,
 }: InitiativeTrackerProps) {
   const [isSetupOpen, setIsSetupOpen] = useState(true);
@@ -56,6 +71,19 @@ export function InitiativeTracker({
   const [entries, setEntries] = useState<InitiativeEntry[]>([]);
   const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
   const [round, setRound] = useState(1);
+  const [selectedEntry, setSelectedEntry] = useState<InitiativeEntry | null>(
+    null,
+  );
+  const [healthAmount, setHealthAmount] = useState<number | string>(1);
+  const [temporaryHitPoints, setTemporaryHitPointsInput] = useState<
+    number | string
+  >(0);
+  const [statusName, setStatusName] = useState("");
+  const [statusDescription, setStatusDescription] = useState("");
+  const [statusDurationType, setStatusDurationType] = useState<
+    "turns" | "rounds" | "indefinite"
+  >("turns");
+  const [statusDuration, setStatusDuration] = useState<number | string>(1);
 
   const selectedCombatants = combatants.filter(({ token }) =>
     selectedTokenIds.includes(token.id),
@@ -124,12 +152,120 @@ export function InitiativeTracker({
     }
   }
 
+  function openActorActions(entry: InitiativeEntry) {
+    const actor = actorById.get(entry.actorId);
+    setSelectedEntry(entry);
+    setHealthAmount(1);
+    setTemporaryHitPointsInput(actor?.hitPoints.temporary ?? 0);
+  }
+
+  async function updateSelectedActor(updatedActor: Actor) {
+    await onUpdateActor(updatedActor);
+  }
+
+  async function changeHealth(action: "damage" | "heal") {
+    if (!selectedEntry) return;
+    const actor = actorById.get(selectedEntry.actorId);
+    const amount = Number(healthAmount);
+    if (!actor || !Number.isInteger(amount) || amount < 0) return;
+
+    const updated =
+      action === "damage"
+        ? applyDamage(actor, amount)
+        : applyHealing(actor, amount);
+    await updateSelectedActor(updated);
+  }
+
+  async function changeTemporaryHitPoints() {
+    if (!selectedEntry) return;
+    const actor = actorById.get(selectedEntry.actorId);
+    const amount = Number(temporaryHitPoints);
+    if (!actor || !Number.isInteger(amount) || amount < 0) return;
+
+    await updateSelectedActor(setActorTemporaryHitPoints(actor, amount));
+  }
+
+  async function addStatusEffect() {
+    if (!selectedEntry) return;
+    const actor = actorById.get(selectedEntry.actorId);
+    const name = statusName.trim();
+    if (!actor || !name) return;
+
+    const duration = Number(statusDuration);
+    const hasDuration =
+      statusDurationType !== "indefinite" &&
+      Number.isInteger(duration) &&
+      duration >= 1;
+    if (statusDurationType !== "indefinite" && !hasDuration) return;
+
+    const updated = addActorCondition(actor, {
+      name,
+      description: statusDescription.trim() || undefined,
+      sourceActorId: undefined,
+      startedAt: new Date().toISOString(),
+      durationType: statusDurationType,
+      remainingDuration:
+        statusDurationType === "indefinite" ? undefined : duration,
+      durationRounds:
+        statusDurationType === "rounds" ? duration : undefined,
+    });
+
+    await updateSelectedActor(updated);
+    setStatusName("");
+    setStatusDescription("");
+    setStatusDurationType("turns");
+    setStatusDuration(1);
+  }
+
+  async function removeStatusEffect(conditionId: string) {
+    if (!selectedEntry) return;
+    const actor = actorById.get(selectedEntry.actorId);
+    if (!actor) return;
+
+    await updateSelectedActor(removeActorCondition(actor, conditionId));
+  }
+
   function moveToNextTurn() {
     const nextIndex =
       currentTurnIndex === entries.length - 1 ? 0 : currentTurnIndex + 1;
-    onActiveTokenChange(entries[nextIndex]?.tokenId ?? null);
+    const nextEntry = entries[nextIndex];
+    const endingEntry = entries[currentTurnIndex];
+    if (endingEntry) {
+      const endingActor = actorById.get(endingEntry.actorId);
+      if (endingActor) {
+        const turnUpdated = decrementActorTurnConditions(endingActor);
+        if (
+          turnUpdated.conditions.length !== endingActor.conditions.length ||
+          turnUpdated.conditions.some(
+            (condition, index) =>
+              condition.remainingDuration !==
+              endingActor.conditions[index]?.remainingDuration,
+          )
+        ) {
+          void onUpdateActor(turnUpdated);
+        }
+      }
+    }
+    onActiveTokenChange(nextEntry?.tokenId ?? null);
 
     if (currentTurnIndex === entries.length - 1) {
+      void Promise.all(
+        entries.map(async (entry) => {
+          const actor = actorById.get(entry.actorId);
+          if (!actor) return;
+          const roundUpdated = decrementActorRoundConditions(actor);
+          if (
+            roundUpdated.conditions.length !== actor.conditions.length ||
+            roundUpdated.conditions.some(
+                (condition, index) =>
+                  condition.remainingDuration !==
+                  actor.conditions[index]?.remainingDuration,
+              )
+          ) {
+            await onUpdateActor(roundUpdated);
+          }
+        }),
+      );
       setCurrentTurnIndex(0);
       setRound((currentRound) => currentRound + 1);
       return;
@@ -222,6 +358,186 @@ export function InitiativeTracker({
         </Stack>
       </Modal>
 
+      <Modal
+        opened={Boolean(selectedEntry)}
+        onClose={() => setSelectedEntry(null)}
+        title={
+          selectedEntry
+            ? `${actorById.get(selectedEntry.actorId)?.name ?? selectedEntry.name} - Combat actions`
+            : "Combat actions"
+        }
+        centered
+        size="lg"
+      >
+        {selectedEntry &&
+          (() => {
+            const actor = actorById.get(selectedEntry.actorId);
+            if (!actor) return null;
+
+            return (
+              <Stack gap="md">
+                <Group justify="space-between">
+                  <Text size="sm" fw={700}>
+                    HP: {actor.hitPoints.current}/{actor.hitPoints.maximum}
+                    {actor.hitPoints.temporary
+                      ? ` (+${actor.hitPoints.temporary} temp)`
+                      : ""}
+                  </Text>
+                  {actor.hitPoints.current === 0 && (
+                    <Text size="sm" c="red" fw={700}>
+                      0 HP
+                    </Text>
+                  )}
+                </Group>
+
+                <Group align="flex-end" wrap="nowrap">
+                  <NumberInput
+                    label="Amount"
+                    min={0}
+                    allowDecimal={false}
+                    value={healthAmount}
+                    onChange={setHealthAmount}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    color="red"
+                    onClick={() => void changeHealth("damage")}
+                  >
+                    Damage
+                  </Button>
+                  <Button
+                    color="green"
+                    onClick={() => void changeHealth("heal")}
+                  >
+                    Heal
+                  </Button>
+                </Group>
+
+                <Group align="flex-end" wrap="nowrap">
+                  <NumberInput
+                    label="Temporary HP"
+                    min={0}
+                    allowDecimal={false}
+                    value={temporaryHitPoints}
+                    onChange={setTemporaryHitPointsInput}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    variant="default"
+                    onClick={() => void changeTemporaryHitPoints()}
+                  >
+                    Set temporary HP
+                  </Button>
+                </Group>
+
+                <Divider />
+
+                <Text fw={700}>Status effects</Text>
+                {actor.conditions.length > 0 ? (
+                  <Stack gap="xs">
+                    {actor.conditions.map((condition) => (
+                      <Group
+                        key={condition.id}
+                        justify="space-between"
+                        align="flex-start"
+                        wrap="nowrap"
+                      >
+                        <Box>
+                          <Text size="sm" fw={600}>
+                            {condition.name}
+                          </Text>
+                          {condition.description && (
+                            <Text size="xs" c="dimmed">
+                              {condition.description}
+                            </Text>
+                          )}
+                          {condition.durationType !== "indefinite" &&
+                            typeof condition.remainingDuration === "number" && (
+                              <Text size="xs" c="dimmed">
+                                {condition.remainingDuration}{" "}
+                                {condition.durationType === "turns"
+                                  ? "turn(s) remaining"
+                                  : "round(s) remaining"}
+                              </Text>
+                            )}
+                        </Box>
+                        <Button
+                          size="xs"
+                          variant="subtle"
+                          color="red"
+                          onClick={() =>
+                            void removeStatusEffect(condition.id)
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </Group>
+                    ))}
+                  </Stack>
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    No status effects.
+                  </Text>
+                )}
+
+                <TextInput
+                  label="Status name"
+                  placeholder="Haste, Poisoned..."
+                  value={statusName}
+                  onChange={(event) =>
+                    setStatusName(event.currentTarget.value)
+                  }
+                />
+                <TextInput
+                  label="Description"
+                  placeholder="Optional details"
+                  value={statusDescription}
+                  onChange={(event) =>
+                    setStatusDescription(event.currentTarget.value)
+                  }
+                />
+                <Select
+                  label="Duration"
+                  data={[
+                    { value: "turns", label: "Turns" },
+                    { value: "rounds", label: "Rounds" },
+                    { value: "indefinite", label: "Indefinite" },
+                  ]}
+                  value={statusDurationType}
+                  onChange={(value) => {
+                    if (
+                      value === "turns" ||
+                      value === "rounds" ||
+                      value === "indefinite"
+                    ) {
+                      setStatusDurationType(value);
+                    }
+                  }}
+                />
+                {statusDurationType !== "indefinite" && (
+                  <NumberInput
+                    label={
+                      statusDurationType === "turns"
+                        ? "Remaining turns"
+                        : "Remaining rounds"
+                    }
+                    min={1}
+                    allowDecimal={false}
+                    value={statusDuration}
+                    onChange={setStatusDuration}
+                  />
+                )}
+                <Button
+                  onClick={() => void addStatusEffect()}
+                  disabled={!statusName.trim()}
+                >
+                  Add status effect
+                </Button>
+              </Stack>
+            );
+          })()}
+      </Modal>
+
       {!isSetupOpen && entries.length > 0 && (
         <Box
           role="region"
@@ -306,6 +622,7 @@ export function InitiativeTracker({
                       aria-current={isCurrentTurn ? "true" : undefined}
                       onMouseEnter={() => onHoverActor(entry.actorId)}
                       onMouseLeave={() => onHoverActor(null)}
+                      onClick={() => openActorActions(entry)}
                       align="center"
                       gap={4}
                       p={6}
@@ -347,6 +664,22 @@ export function InitiativeTracker({
                       >
                         {currentName}
                       </Text>
+                      {actor?.conditions && actor.conditions.length > 0 && (
+                        <Text
+                          size="10px"
+                          c="yellow"
+                          ta="center"
+                          lineClamp={1}
+                          title={actor.conditions
+                            .map((condition) => condition.name)
+                            .join(", ")}
+                          w="100%"
+                        >
+                          {actor.conditions
+                            .map((condition) => condition.name)
+                            .join(", ")}
+                        </Text>
+                      )}
                       {currentHitPoints <= 0 && (
                         <Text size="xs" c="red">
                           0 HP

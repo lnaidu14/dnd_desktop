@@ -36,12 +36,21 @@ export function DraggableToken({ token, actor }: DraggableTokenProps) {
         )}
         <div className="token-label">
           {actor && (
-            <span className="token-label-hp">
-              {actor.hitPoints.current}/{actor.hitPoints.maximum}
-              {actor.hitPoints.temporary
-                ? ` (+${actor.hitPoints.temporary})`
-                : ""}
-            </span>
+            <>
+              <span className="token-label-hp">
+                {actor.hitPoints.current}/{actor.hitPoints.maximum}
+                {actor.hitPoints.temporary
+                  ? ` (+${actor.hitPoints.temporary})`
+                  : ""}
+              </span>
+              {actor.conditions.length > 0 && (
+                <span className="token-label-statuses">
+                  {actor.conditions
+                    .map((condition) => condition.name)
+                    .join(", ")}
+                </span>
+              )}
+            </>
           )}
         </div>
       </div>

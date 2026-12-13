@@ -1,4 +1,10 @@
-import type { AbilityScores, Actor, ActorBase, Campaign } from "@/types/campaigns";
+import type {
+  AbilityScores,
+  Actor,
+  ActorBase,
+  Campaign,
+  Condition,
+} from "@/types/campaigns";
 
 export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 5;
 
@@ -28,6 +34,20 @@ function readRecordArray<T>(
 }
 
 function normalizeActor(actor: Actor): Actor {
+  const conditions = (actor.conditions ?? []).map((condition) => ({
+    ...condition,
+    durationType:
+      condition.durationType ??
+      (typeof condition.durationRounds === "number"
+        ? ("rounds" as const)
+        : ("indefinite" as const)),
+    remainingDuration:
+      condition.remainingDuration ??
+      (typeof condition.durationRounds === "number"
+        ? condition.durationRounds
+        : undefined),
+  }));
+
   const common: ActorBase = {
     ...actor,
     abilityScores: actor.abilityScores ?? DEFAULT_ABILITY_SCORES,
@@ -43,7 +63,7 @@ function normalizeActor(actor: Actor): Actor {
     skills: actor.skills ?? [],
     inventory: actor.inventory ?? [],
     spells: actor.spells ?? [],
-    conditions: actor.conditions ?? [],
+    conditions,
   };
 
   if (actor.kind === "character") {
@@ -88,6 +108,142 @@ export function updateCampaignActor(
           : token,
       ),
     })),
+  };
+}
+
+export function applyDamage(
+  actor: Actor,
+  damage: number,
+): Actor {
+  if (!Number.isInteger(damage) || damage < 0) {
+    throw new RangeError("Damage must be a non-negative whole number.");
+  }
+
+  const temporary = actor.hitPoints.temporary ?? 0;
+  const temporaryDamage = Math.min(temporary, damage);
+  const remainingDamage = damage - temporaryDamage;
+
+  return {
+    ...actor,
+    hitPoints: {
+      ...actor.hitPoints,
+      temporary: temporary - temporaryDamage,
+      current: Math.max(0, actor.hitPoints.current - remainingDamage),
+    },
+  };
+}
+
+export function applyHealing(
+  actor: Actor,
+  healing: number,
+): Actor {
+  if (!Number.isInteger(healing) || healing < 0) {
+    throw new RangeError("Healing must be a non-negative whole number.");
+  }
+
+  return {
+    ...actor,
+    hitPoints: {
+      ...actor.hitPoints,
+      current: Math.min(actor.hitPoints.maximum, actor.hitPoints.current + healing),
+    },
+  };
+}
+
+export function setTemporaryHitPoints(
+  actor: Actor,
+  temporaryHitPoints: number,
+): Actor {
+  if (!Number.isInteger(temporaryHitPoints) || temporaryHitPoints < 0) {
+    throw new RangeError("Temporary HP must be a non-negative whole number.");
+  }
+
+  return {
+    ...actor,
+    hitPoints: {
+      ...actor.hitPoints,
+      temporary: temporaryHitPoints,
+    },
+  };
+}
+
+export function addActorCondition(
+  actor: Actor,
+  condition: Omit<Condition, "id">,
+): Actor {
+  const remainingDuration =
+    condition.durationType === "indefinite"
+      ? undefined
+      : condition.remainingDuration;
+
+  return {
+    ...actor,
+    conditions: [
+      ...actor.conditions,
+      {
+        ...condition,
+        id: crypto.randomUUID(),
+        remainingDuration,
+      },
+    ],
+  };
+}
+
+export function removeActorCondition(
+  actor: Actor,
+  conditionId: string,
+): Actor {
+  return {
+    ...actor,
+    conditions: actor.conditions.filter(
+      (condition) => condition.id !== conditionId,
+    ),
+  };
+}
+
+export function decrementActorTurnConditions(actor: Actor): Actor {
+  return {
+    ...actor,
+    conditions: actor.conditions
+      .map((condition) =>
+        condition.durationType === "turns" &&
+        typeof condition.remainingDuration === "number"
+          ? {
+              ...condition,
+              remainingDuration: condition.remainingDuration - 1,
+            }
+          : condition,
+      )
+      .filter(
+        (condition) =>
+          condition.durationType !== "turns" ||
+          typeof condition.remainingDuration !== "number" ||
+          condition.remainingDuration > 0,
+      ),
+  };
+}
+
+export function decrementActorRoundConditions(actor: Actor): Actor {
+  return {
+    ...actor,
+    conditions: actor.conditions
+      .map((condition) =>
+        (condition.durationType === "rounds" ||
+          typeof condition.durationRounds === "number") &&
+        typeof condition.remainingDuration === "number"
+          ? {
+              ...condition,
+              remainingDuration: condition.remainingDuration - 1,
+            }
+          : condition,
+      )
+      .filter(
+        (condition) =>
+          (condition.durationType !== "rounds" &&
+            typeof condition.durationRounds !== "number") ||
+          typeof condition.remainingDuration !== "number" ||
+          condition.remainingDuration > 0,
+      ),
   };
 }
 

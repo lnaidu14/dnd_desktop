@@ -106,6 +106,7 @@ function renderMapGrid(
         onSelectToken={setSelectedTokenId}
         onMoveToken={vi.fn()}
         onCombatModeChange={vi.fn()}
+        onUpdateActor={vi.fn().mockResolvedValue(true)}
       />
     );
   }
@@ -161,6 +162,32 @@ describe("MapGrid actor integration", () => {
     );
     expect(screen.queryByText(/Speed/)).not.toBeInTheDocument();
     expect(screen.queryByText("HP 20/24")).not.toBeInTheDocument();
+  });
+
+  test("shows active status names when hovering a token", async () => {
+    const user = userEvent.setup();
+    const statusActor: Character = {
+      ...character,
+      conditions: [
+        {
+          id: "condition-1",
+          name: "Haste",
+          durationType: "turns",
+          remainingDuration: 2,
+        },
+      ],
+    };
+
+    renderMapGrid(
+      { ...token, actorId: statusActor.id },
+      1,
+      1,
+      { actor: statusActor },
+    );
+
+    await user.hover(screen.getByAltText("Aria"));
+
+    expect(screen.getByText("Haste")).toBeInTheDocument();
   });
 
   test("highlights a linked token when its actor entry is hovered", () => {

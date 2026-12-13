@@ -672,6 +672,38 @@ export default function CharacterManager({
                           ?.label ?? skill,
                     )}
                   </Text>
+                  <Text size="sm" fw={600}>
+                    Status effects
+                  </Text>
+                  {selectedActor.conditions.length > 0 ? (
+                    <Stack gap={4}>
+                      {selectedActor.conditions.map((condition) => (
+                        <div key={condition.id}>
+                          <Text size="sm" fw={500}>
+                            {condition.name}
+                          </Text>
+                          {condition.description && (
+                            <Text size="xs" c="dimmed">
+                              {condition.description}
+                            </Text>
+                          )}
+                          {condition.durationType !== "indefinite" &&
+                            typeof condition.remainingDuration === "number" && (
+                              <Text size="xs" c="dimmed">
+                                {condition.remainingDuration}{" "}
+                                {condition.durationType === "turns"
+                                  ? "turn(s) remaining"
+                                  : "round(s) remaining"}
+                              </Text>
+                            )}
+                        </div>
+                      ))}
+                    </Stack>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      No active status effects.
+                    </Text>
+                  )}
                   {selectedActor.description && (
                     <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
                       <strong>Description:</strong> {selectedActor.description}

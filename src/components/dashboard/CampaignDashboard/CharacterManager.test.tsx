@@ -338,6 +338,51 @@ describe("CharacterManager", () => {
     expect(screen.getByText("No actors match your search.")).toBeInTheDocument();
   });
 
+  test("shows active status effects on the selected actor", () => {
+    const character: Character = {
+      id: "character-1",
+      name: "Aria",
+      kind: "character",
+      race: "Elf",
+      className: "Ranger",
+      level: 3,
+      alignment: "Chaotic Good",
+      abilityScores: {
+        strength: 10,
+        dexterity: 16,
+        constitution: 12,
+        intelligence: 10,
+        wisdom: 14,
+        charisma: 8,
+      },
+      hitPoints: { current: 20, maximum: 24 },
+      armorClass: 15,
+      speed: 30,
+      initiativeBonus: 3,
+      proficiencyBonus: 2,
+      savingThrows: [],
+      skills: [],
+      inventory: [],
+      spells: [],
+      conditions: [
+        {
+          id: "condition-1",
+          name: "Haste",
+          description: "Extra action",
+          durationType: "turns",
+          remainingDuration: 2,
+        },
+      ],
+    };
+
+    renderManager({ actors: [character] });
+
+    expect(screen.getByText("Status effects")).toBeInTheDocument();
+    expect(screen.getByText("Haste")).toBeInTheDocument();
+    expect(screen.getByText("Extra action")).toBeInTheDocument();
+    expect(screen.getByText("2 turn(s) remaining")).toBeInTheDocument();
+  });
+
   test("can place an existing campaign actor on the active scene", async () => {
     const user = userEvent.setup();
     const onPlaceActor = vi.fn().mockResolvedValue(true);
