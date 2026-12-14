@@ -66,6 +66,30 @@ describe("dice utilities", () => {
     expect(disadvantage.total).toBe(4);
   });
 
+  test("combines bonus dice with the kept d20 while retaining its natural result", () => {
+    vi.spyOn(Math, "random")
+      .mockReturnValueOnce(0).mockReturnValueOnce(0.35)
+      .mockReturnValueOnce(0.5).mockReturnValueOnce(0.75);
+    const result = rollMultipleDice({
+      dieType: 20, count: 1, modifier: -1, mode: "advantage",
+      bonusDice: { dieType: 4, count: 2, sign: 1 },
+    });
+    expect(result).toMatchObject({
+      rolls: [1, 8], keptRoll: 8, rawTotal: 8, modifier: -1, total: 14,
+      isCritFailure: false, bonusDice: { dieType: 4, count: 2, sign: 1, rolls: [3, 4] },
+    });
+  });
+
+  test("subtracts penalty dice from the total without changing the natural roll", () => {
+    vi.spyOn(Math, "random").mockReturnValueOnce(0.55).mockReturnValueOnce(0.5);
+    const result = rollMultipleDice({
+      dieType: 20, count: 1, bonusDice: { dieType: 4, count: 1, sign: -1 },
+    });
+    expect(result.rawTotal).toBe(12);
+    expect(result.total).toBe(9);
+    expect(result.bonusDice?.rolls).toEqual([3]);
+  });
+
   test("rejects invalid counts and advantage on non-d20 rolls", () => {
     expect(() =>
       rollMultipleDice({ dieType: 6, count: 0 }),

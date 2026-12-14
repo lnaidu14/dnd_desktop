@@ -13,6 +13,12 @@ export interface AbilityScores {
 }
 
 export type AbilityScoreName = keyof AbilityScores;
+export interface PendingSavingThrow {
+  id: string;
+  actorId: string;
+  ability: AbilityScoreName;
+  dc?: number;
+}
 export type Alignment =
   | "Lawful Good"
   | "Neutral Good"
@@ -48,6 +54,12 @@ export interface HitPoints {
   current: number;
   maximum: number;
   temporary?: number;
+}
+
+export interface DeathSaves {
+  successes: number;
+  failures: number;
+  status: "dying" | "stable" | "dead";
 }
 
 export interface InventoryItem {
@@ -101,6 +113,8 @@ export interface ActorBase {
   tokenImagePath?: string;
   abilityScores: AbilityScores;
   hitPoints: HitPoints;
+  essential?: boolean;
+  deathSaves?: DeathSaves;
   armorClass: number;
   initiativeBonus: number;
   speed: number;

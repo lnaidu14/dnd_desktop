@@ -18,15 +18,15 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { notifications } from "@mantine/notifications";
 import type { Actor, Token } from "@/types/campaigns";
 import { rollDice } from "@/utils/dice";
 import {
   addActorCondition,
   applyDamage,
   applyHealing,
-  decrementActorRoundConditions,
-  decrementActorTurnConditions,
+  getDeathStatus,
   removeActorCondition,
   setTemporaryHitPoints as setActorTemporaryHitPoints,
 } from "@/utils/campaigns";
@@ -53,7 +53,14 @@ interface InitiativeTrackerProps {
   onHoverActor: (actorId: string | null) => void;
   onActiveTokenChange: (tokenId: string | null) => void;
   onUpdateActor: (actor: Actor) => Promise<boolean>;
+  onAdvanceConditions: (endingActorId: string, roundActorIds: string[]) => Promise<boolean>;
   onEndCombat: () => void;
+  onTurnChange?: (actorId: string, tokenId: string, round: number) => void;
+  deathSaveRequired?: boolean;
+  pendingSaveCount?: number;
+  onOpenDice?: () => void;
+  onOverrideSaves?: () => void;
+  isEncounterCurrent?: () => boolean;
 }
 
 export function InitiativeTracker({
@@ -62,7 +69,14 @@ export function InitiativeTracker({
   onHoverActor,
   onActiveTokenChange,
   onUpdateActor,
+  onAdvanceConditions,
   onEndCombat,
+  onTurnChange,
+  deathSaveRequired = false,
+  pendingSaveCount = 0,
+  onOpenDice,
+  onOverrideSaves,
+  isEncounterCurrent,
 }: InitiativeTrackerProps) {
   const [isSetupOpen, setIsSetupOpen] = useState(true);
   const [selectedTokenIds, setSelectedTokenIds] = useState(
@@ -75,6 +89,17 @@ export function InitiativeTracker({
     null,
   );
   const [healthAmount, setHealthAmount] = useState<number | string>(1);
+  const [criticalDamage, setCriticalDamage] = useState(false);
+  const [advancing, setAdvancing] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const updatingRef = useRef(false);
+  const advancingRef = useRef(false);
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [temporaryHitPoints, setTemporaryHitPointsInput] = useState<
     number | string
   >(0);
@@ -90,6 +115,7 @@ export function InitiativeTracker({
   );
   const actorById = new Map(combatants.map(({ actor }) => [actor.id, actor]));
   const tokenById = new Map(combatants.map(({ token }) => [token.id, token]));
+  const savesRequired = deathSaveRequired || pendingSaveCount > 0;
 
   function toggleCombatant(tokenId: string, checked: boolean) {
     setSelectedTokenIds((current) =>
@@ -127,10 +153,12 @@ export function InitiativeTracker({
     setCurrentTurnIndex(0);
     setRound(1);
     onActiveTokenChange(rolledEntries[0]?.tokenId ?? null);
+    if (rolledEntries[0]) onTurnChange?.(rolledEntries[0].actorId, rolledEntries[0].tokenId, 1);
     setIsSetupOpen(false);
   }
 
   function moveEntry(tokenId: string, direction: -1 | 1) {
+    if (advancingRef.current) return;
     const currentIndex = entries.findIndex((entry) => entry.tokenId === tokenId);
     const targetIndex = currentIndex + direction;
     if (currentIndex < 0 || targetIndex < 0 || targetIndex >= entries.length) {
@@ -156,11 +184,20 @@ export function InitiativeTracker({
     const actor = actorById.get(entry.actorId);
     setSelectedEntry(entry);
     setHealthAmount(1);
+    setCriticalDamage(false);
     setTemporaryHitPointsInput(actor?.hitPoints.temporary ?? 0);
   }
 
   async function updateSelectedActor(updatedActor: Actor) {
-    await onUpdateActor(updatedActor);
+    if (updatingRef.current) return false;
+    updatingRef.current = true;
+    setUpdating(true);
+    try {
+      return await onUpdateActor(updatedActor);
+    } finally {
+      updatingRef.current = false;
+      setUpdating(false);
+    }
   }
 
   async function changeHealth(action: "damage" | "heal") {
@@ -171,7 +208,7 @@ export function InitiativeTracker({
 
     const updated =
       action === "damage"
-        ? applyDamage(actor, amount)
+        ? applyDamage(actor, amount, criticalDamage)
         : applyHealing(actor, amount);
     await updateSelectedActor(updated);
   }
@@ -210,7 +247,7 @@ export function InitiativeTracker({
         statusDurationType === "rounds" ? duration : undefined,
     });
 
-    await updateSelectedActor(updated);
+    if (!await updateSelectedActor(updated)) return;
     setStatusName("");
     setStatusDescription("");
     setStatusDurationType("turns");
@@ -225,47 +262,31 @@ export function InitiativeTracker({
     await updateSelectedActor(removeActorCondition(actor, conditionId));
   }
 
-  function moveToNextTurn() {
+  async function moveToNextTurn() {
+    if (advancingRef.current || savesRequired) return;
     const nextIndex =
       currentTurnIndex === entries.length - 1 ? 0 : currentTurnIndex + 1;
     const nextEntry = entries[nextIndex];
     const endingEntry = entries[currentTurnIndex];
-    if (endingEntry) {
-      const endingActor = actorById.get(endingEntry.actorId);
-      if (endingActor) {
-        const turnUpdated = decrementActorTurnConditions(endingActor);
-        if (
-          turnUpdated.conditions.length !== endingActor.conditions.length ||
-          turnUpdated.conditions.some(
-            (condition, index) =>
-              condition.remainingDuration !==
-              endingActor.conditions[index]?.remainingDuration,
-          )
-        ) {
-          void onUpdateActor(turnUpdated);
-        }
-      }
+    if (!endingEntry) return;
+    const roundActorIds = currentTurnIndex === entries.length - 1
+      ? [...new Set(entries.map((entry) => entry.actorId))]
+      : [];
+    advancingRef.current = true;
+    setAdvancing(true);
+    let saved: boolean;
+    try {
+      saved = await onAdvanceConditions(endingEntry.actorId, roundActorIds);
+    } finally {
+      advancingRef.current = false;
+      if (mountedRef.current) setAdvancing(false);
     }
+    if (!saved || !mountedRef.current || (isEncounterCurrent && !isEncounterCurrent())) return;
     onActiveTokenChange(nextEntry?.tokenId ?? null);
+    if (nextEntry) onTurnChange?.(nextEntry.actorId, nextEntry.tokenId,
+      currentTurnIndex === entries.length - 1 ? round + 1 : round);
 
     if (currentTurnIndex === entries.length - 1) {
-      void Promise.all(
-        entries.map(async (entry) => {
-          const actor = actorById.get(entry.actorId);
-          if (!actor) return;
-          const roundUpdated = decrementActorRoundConditions(actor);
-          if (
-            roundUpdated.conditions.length !== actor.conditions.length ||
-            roundUpdated.conditions.some(
-                (condition, index) =>
-                  condition.remainingDuration !==
-                  actor.conditions[index]?.remainingDuration,
-              )
-          ) {
-            await onUpdateActor(roundUpdated);
-          }
-        }),
-      );
       setCurrentTurnIndex(0);
       setRound((currentRound) => currentRound + 1);
       return;
@@ -275,20 +296,48 @@ export function InitiativeTracker({
   }
 
   function moveToPreviousTurn() {
+    if (advancingRef.current) return;
     if (currentTurnIndex === 0) {
       if (round === 1) return;
       onActiveTokenChange(entries[entries.length - 1]?.tokenId ?? null);
+      const previous = entries[entries.length - 1];
+      if (previous) onTurnChange?.(previous.actorId, previous.tokenId, round - 1);
       setCurrentTurnIndex(entries.length - 1);
       setRound((currentRound) => currentRound - 1);
       return;
     }
 
     onActiveTokenChange(entries[currentTurnIndex - 1]?.tokenId ?? null);
+    const previous = entries[currentTurnIndex - 1];
+    if (previous) onTurnChange?.(previous.actorId, previous.tokenId, round);
     setCurrentTurnIndex((currentIndex) => currentIndex - 1);
   }
 
   return (
     <>
+      <Modal
+        opened={overrideOpen}
+        onClose={() => setOverrideOpen(false)}
+        title="Override required saves"
+        centered
+      >
+        <Stack>
+          <Text size="sm">This clears all pending saving throws and waives the current death save. No rolls will be recorded.</Text>
+          <Button color="orange" onClick={() => {
+            try {
+              onOverrideSaves?.();
+              setOverrideOpen(false);
+            } catch (error) {
+              console.error("Failed to override required saves:", error);
+              notifications.show({
+                color: "red",
+                title: "Required saves not overridden",
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }}>Override and allow advancement</Button>
+        </Stack>
+      </Modal>
       <Modal
         opened={isSetupOpen}
         onClose={onEndCombat}
@@ -401,17 +450,27 @@ export function InitiativeTracker({
                   />
                   <Button
                     color="red"
+                    disabled={updating}
                     onClick={() => void changeHealth("damage")}
                   >
                     Damage
                   </Button>
                   <Button
                     color="green"
+                    disabled={updating || getDeathStatus(actor) === "dead"}
                     onClick={() => void changeHealth("heal")}
                   >
                     Heal
                   </Button>
                 </Group>
+                <Checkbox
+                  label="Critical damage"
+                  checked={criticalDamage}
+                  onChange={(event) => setCriticalDamage(event.currentTarget.checked)}
+                />
+                {getDeathStatus(actor) === "dead" && (
+                  <Text size="xs" c="dimmed">Dead actors must be revived from their actor sheet before healing.</Text>
+                )}
 
                 <Group align="flex-end" wrap="nowrap">
                   <NumberInput
@@ -424,6 +483,7 @@ export function InitiativeTracker({
                   />
                   <Button
                     variant="default"
+                    disabled={updating}
                     onClick={() => void changeTemporaryHitPoints()}
                   >
                     Set temporary HP
@@ -465,6 +525,7 @@ export function InitiativeTracker({
                           size="xs"
                           variant="subtle"
                           color="red"
+                          disabled={updating}
                           onClick={() =>
                             void removeStatusEffect(condition.id)
                           }
@@ -529,7 +590,7 @@ export function InitiativeTracker({
                 )}
                 <Button
                   onClick={() => void addStatusEffect()}
-                  disabled={!statusName.trim()}
+                  disabled={updating || !statusName.trim()}
                 >
                   Add status effect
                 </Button>
@@ -569,7 +630,7 @@ export function InitiativeTracker({
                 aria-label="Previous turn"
                 variant="default"
                 size="lg"
-                disabled={round === 1 && currentTurnIndex === 0}
+                disabled={advancing || (round === 1 && currentTurnIndex === 0)}
                 onClick={moveToPreviousTurn}
               >
                 <ChevronLeft size={20} />
@@ -692,7 +753,7 @@ export function InitiativeTracker({
                             variant="subtle"
                             color="gray"
                             size="xs"
-                            disabled={index === 0}
+                            disabled={advancing || index === 0}
                             onClick={() => moveEntry(entry.tokenId, -1)}
                           >
                             <ChevronLeft size={14} />
@@ -704,7 +765,7 @@ export function InitiativeTracker({
                             variant="subtle"
                             color="gray"
                             size="xs"
-                            disabled={index === entries.length - 1}
+                            disabled={advancing || index === entries.length - 1}
                             onClick={() => moveEntry(entry.tokenId, 1)}
                           >
                             <ChevronRight size={14} />
@@ -721,7 +782,8 @@ export function InitiativeTracker({
               aria-label="Next turn"
               variant="default"
               size="lg"
-              onClick={moveToNextTurn}
+              disabled={advancing || savesRequired}
+              onClick={() => void moveToNextTurn()}
             >
               <ChevronRight size={20} />
             </ActionIcon>
@@ -735,6 +797,18 @@ export function InitiativeTracker({
               Round {round}
             </Text>
           </Group>
+          {savesRequired && (
+            <Group gap="xs" p="xs" style={{ background: "rgba(24, 24, 27, 0.94)", pointerEvents: "auto" }}>
+              <Text c="yellow" size="sm" role="status">
+                {deathSaveRequired ? "Death save required. " : ""}
+                {pendingSaveCount > 0 ? `${pendingSaveCount} saving throw(s) pending.` : ""}
+              </Text>
+              <Button size="xs" variant="light" onClick={onOpenDice}>Open dice</Button>
+              <Button size="xs" color="orange" variant="subtle" onClick={() => setOverrideOpen(true)}>
+                DM override
+              </Button>
+            </Group>
+          )}
         </Box>
       )}
     </>

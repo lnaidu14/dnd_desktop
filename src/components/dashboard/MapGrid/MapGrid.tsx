@@ -15,6 +15,7 @@ import { calculateMovementDistance } from "@/utils/movement";
 import { GridPosition } from "@/types/movement";
 import ModeToggle from "@/components/dashboard/ModeToggle/ModeToggle";
 import { confirm } from "@tauri-apps/plugin-dialog";
+import { notifications } from "@mantine/notifications";
 import {
   InitiativeTracker,
   type InitiativeCombatant,
@@ -35,9 +36,15 @@ interface MapGridProps {
   selectedTokenId: string | null;
   onSelectToken: (tokenId: string | null) => void;
 
-  onMoveToken: (tokenId: string, row: number, col: number) => void;
+  onMoveToken: (tokenId: string, row: number, col: number) => Promise<boolean>;
   onCombatModeChange: (combatMode: boolean) => void;
   onUpdateActor: (actor: Actor) => Promise<boolean>;
+  onAdvanceConditions: (endingActorId: string, roundActorIds: string[]) => Promise<boolean>;
+  onTurnChange?: (actorId: string, tokenId: string, round: number) => void;
+  deathSaveRequired?: boolean;
+  pendingSaveCount?: number;
+  onOpenDice?: () => void;
+  onOverrideSaves?: () => void;
 }
 
 export function MapGrid({
@@ -56,6 +63,12 @@ export function MapGrid({
   onMoveToken,
   onCombatModeChange,
   onUpdateActor,
+  onAdvanceConditions,
+  onTurnChange,
+  deathSaveRequired,
+  pendingSaveCount,
+  onOpenDice,
+  onOverrideSaves,
 }: MapGridProps) {
   const [movementPath, setMovementPath] = useState<GridPosition[]>([]);
   const [isMoving, setIsMoving] = useState(false);
@@ -75,6 +88,8 @@ export function MapGrid({
   >(null);
 
   const animationResolvers = useRef<Record<string, () => void>>({});
+  const encounterGeneration = useRef(0);
+  const currentEncounter = encounterGeneration.current;
   const actorById = new Map(actors.map((actor) => [actor.id, actor]));
   const initiativeCombatants: InitiativeCombatant[] = tokens.flatMap((token) => {
     if (token.type === "object" || !token.actorId) return [];
@@ -194,7 +209,26 @@ export function MapGrid({
 
     await animateTokenMovement(selectedToken, movementPath);
 
-    onMoveToken(selectedToken.id, destination.row, destination.col);
+    let saved = false;
+    try {
+      saved = await onMoveToken(selectedToken.id, destination.row, destination.col);
+    } catch (error) {
+      console.error("Failed to move token:", error);
+      notifications.show({
+        color: "red", title: "Token not moved",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    if (!saved) {
+      setVisualTokenOffsets((previous) => {
+        const next = { ...previous };
+        delete next[selectedToken.id];
+        return next;
+      });
+      setPendingMovement(null);
+      setIsMoving(false);
+    }
 
     onSelectToken(null);
   }
@@ -219,6 +253,7 @@ export function MapGrid({
     );
   }
   function endCombatMode() {
+    encounterGeneration.current += 1;
     setToggleCombatMode(false);
     onCombatModeChange(false);
     setInitiativeActiveTokenId(null);
@@ -235,7 +270,7 @@ export function MapGrid({
     }
 
     const shouldLeaveCombat = await confirm(
-      "Switching to Exploration Mode will end this combat and discard its initiative order. Continue?",
+      "Switching to Exploration Mode will end this combat and discard its initiative order and pending saving throw requirements. Continue?",
       {
         title: "Leave Combat Mode",
         kind: "warning",
@@ -332,7 +367,14 @@ export function MapGrid({
             onHoverActor={onHoverActor}
             onActiveTokenChange={setInitiativeActiveTokenId}
             onUpdateActor={onUpdateActor}
+            onAdvanceConditions={onAdvanceConditions}
+            onTurnChange={onTurnChange}
+            deathSaveRequired={deathSaveRequired}
+            pendingSaveCount={pendingSaveCount}
+            onOpenDice={onOpenDice}
+            onOverrideSaves={onOverrideSaves}
             onEndCombat={endCombatMode}
+            isEncounterCurrent={() => encounterGeneration.current === currentEncounter}
           />
         )}
 
