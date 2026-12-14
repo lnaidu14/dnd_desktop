@@ -107,6 +107,7 @@ function renderMapGrid(
         onMoveToken={vi.fn()}
         onCombatModeChange={vi.fn()}
         onUpdateActor={vi.fn().mockResolvedValue(true)}
+        onAdvanceConditions={vi.fn().mockResolvedValue(true)}
       />
     );
   }

@@ -79,6 +79,82 @@ async function chooseActorType(
 }
 
 describe("CharacterManager", () => {
+  test("shows death-save progress on the actor sheet outside combat", () => {
+    const actor: Character = {
+      id: "dying", name: "Aria", kind: "character", race: "Elf", className: "Ranger",
+      level: 1, alignment: "Unaligned",
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      hitPoints: { current: 0, maximum: 10 }, armorClass: 10, speed: 30,
+      initiativeBonus: 0, proficiencyBonus: 2, savingThrows: [], skills: [],
+      inventory: [], spells: [], conditions: [],
+    };
+    renderManager({ actors: [actor], isCombatMode: false });
+    expect(screen.getByLabelText("Life state: Dying")).toBeInTheDocument();
+    expect(screen.getByText("Death saves: 0 successes, 0 failures")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Roll death save" })).not.toBeInTheDocument();
+  });
+
+  test("stabilizes a dying actor at zero HP and allows correcting their saves", async () => {
+    const user = userEvent.setup();
+    const actor: Character = {
+      id: "dying", name: "Aria", kind: "character", race: "Elf", className: "Ranger",
+      level: 1, alignment: "Unaligned",
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      hitPoints: { current: 0, maximum: 10 }, armorClass: 10, speed: 30,
+      initiativeBonus: 0, proficiencyBonus: 2, savingThrows: [], skills: [],
+      inventory: [], spells: [], conditions: [],
+    };
+    const props = renderManager({ actors: [actor] });
+    await user.click(screen.getByRole("button", { name: "Mark stable" }));
+    expect(props.onUpdateActor).toHaveBeenLastCalledWith(expect.objectContaining({
+      hitPoints: { current: 0, maximum: 10 },
+      deathSaves: { successes: 0, failures: 0, status: "stable" },
+    }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Correct death saves" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Correct death saves" }));
+    const failures = await screen.findByRole("textbox", { name: "Failures" });
+    await user.clear(failures);
+    await user.type(failures, "2");
+    await user.click(screen.getByRole("button", { name: "Save correction" }));
+    expect(props.onUpdateActor).toHaveBeenLastCalledWith(expect.objectContaining({
+      deathSaves: { successes: 0, failures: 2, status: "dying" },
+    }));
+  });
+
+  test.each([
+    ["alive", "Alive", "green"],
+    ["dying", "Dying", "orange"],
+    ["stable", "Stable", "blue"],
+    ["dead", "Dead", "red"],
+  ] as const)("shows the %s life state", (state, label, color) => {
+    const actor: Character = {
+      id: "aria", name: "Aria", kind: "character", race: "Elf", className: "Ranger",
+      level: 1, alignment: "Unaligned",
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      hitPoints: { current: state === "alive" ? 1 : 0, maximum: 10 },
+      deathSaves: state === "alive" ? undefined : { successes: 0, failures: 0, status: state },
+      armorClass: 10, speed: 30, initiativeBonus: 0, proficiencyBonus: 2,
+      savingThrows: [], skills: [], inventory: [], spells: [], conditions: [],
+    };
+    renderManager({ actors: [actor] });
+    const badge = screen.getByLabelText(`Life state: ${label}`);
+    expect(badge).toHaveTextContent(label);
+    expect(badge.style.getPropertyValue("--badge-bg")).toBe(`var(--mantine-color-${color}-filled)`);
+  });
+
+  test("defaults Essential by actor type without overriding a manual choice", async () => {
+    const user = userEvent.setup();
+    renderManager();
+    await user.click(screen.getByRole("button", { name: "New actor" }));
+    const essential = await screen.findByRole("checkbox", { name: "Essential" });
+    expect(essential).toBeChecked();
+    await chooseActorType(user, "NPC");
+    expect(essential).not.toBeChecked();
+    await user.click(essential);
+    await chooseActorType(user, "Monster");
+    expect(essential).toBeChecked();
+  });
+
   test("keeps actor editing available but pauses roster changes during combat", async () => {
     const user = userEvent.setup();
     const character: Character = {
@@ -446,7 +522,8 @@ describe("CharacterManager", () => {
         wisdom: 14,
         charisma: 8,
       },
-      hitPoints: { current: 20, maximum: 24 },
+      hitPoints: { current: 0, maximum: 24 },
+      deathSaves: { successes: 1, failures: 1, status: "dying" },
       armorClass: 15,
       speed: 30,
       initiativeBonus: 3,
@@ -472,6 +549,7 @@ describe("CharacterManager", () => {
         name: "Aria Moon",
         inventory: character.inventory,
         kind: "character",
+        deathSaves: character.deathSaves,
       }),
     );
     expect(props.onCreateActor).not.toHaveBeenCalled();

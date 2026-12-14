@@ -64,6 +64,7 @@ function createCombatant(
 function renderTracker(
   combatants: InitiativeCombatant[],
   onUpdateActor = vi.fn().mockResolvedValue(true),
+  onAdvanceConditions = vi.fn().mockResolvedValue(true),
 ) {
   return render(
     <MantineProvider>
@@ -73,6 +74,7 @@ function renderTracker(
         onHoverActor={vi.fn()}
         onActiveTokenChange={vi.fn()}
         onUpdateActor={onUpdateActor}
+        onAdvanceConditions={onAdvanceConditions}
         onEndCombat={vi.fn()}
       />
     </MantineProvider>,
@@ -217,32 +219,26 @@ describe("InitiativeTracker", () => {
         remainingDuration: 1,
       },
     ];
-    const onUpdateActor = vi.fn().mockResolvedValue(true);
+    const onAdvanceConditions = vi.fn().mockResolvedValue(true);
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     renderTracker(
       [
         createCombatant(aria, "token-aria"),
         createCombatant(goblin, "token-goblin"),
       ],
-      onUpdateActor,
+      vi.fn().mockResolvedValue(true),
+      onAdvanceConditions,
     );
 
     await user.click(screen.getByRole("button", { name: "Roll initiative" }));
     expect(screen.getByText("Haste")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next turn" }));
-    expect(
-      onUpdateActor.mock.calls.some(([actor]) => actor.id === goblin.id),
-    ).toBe(false);
+    expect(onAdvanceConditions).toHaveBeenLastCalledWith(aria.id, []);
     expect(screen.getByText("Haste")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next turn" }));
-    expect(onUpdateActor).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: goblin.id,
-        conditions: [],
-      }),
-    );
+    expect(onAdvanceConditions).toHaveBeenLastCalledWith(goblin.id, [aria.id, goblin.id]);
   });
 
   test("manual reordering changes turn order without changing the active combatant", async () => {

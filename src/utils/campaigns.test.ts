@@ -1,16 +1,28 @@
 import { describe, expect, test } from "vitest";
 import {
   addActorCondition,
+  advanceActorConditions,
+  applyDeathSave,
   applyDamage,
   applyHealing,
+  correctDeathSaves,
   decrementActorRoundConditions,
   decrementActorTurnConditions,
+  getDeathSaves,
+  getDeathStatus,
+  isEssential,
+  mergeActorChanges,
   deleteCampaignActor,
   normalizeCampaign,
+  recordActorSavingThrow,
   removeActorCondition,
+  savingThrowModifier,
   setTemporaryHitPoints,
+  stabilizeActor,
   updateCampaignActor,
+  updateActorHealthFromSheet,
 } from "./campaigns";
+import { rollMultipleDice } from "./dice";
 
 const baseCampaign = {
   id: "campaign-1",
@@ -89,6 +101,129 @@ function makeCampaignWithActor() {
     ],
   });
 }
+
+describe("saving throws and death", () => {
+  test("defaults essential by kind and calculates proficient and negative modifiers", () => {
+    const npc = makeCampaignWithActor().actors[0];
+    const character = { ...npc, kind: "character" as const, race: "", className: "", level: 1, alignment: "Unaligned" as const, essential: undefined };
+    expect(isEssential(npc)).toBe(false);
+    expect(isEssential(character)).toBe(true);
+    expect(savingThrowModifier(npc, "wisdom")).toBe(3);
+    expect(savingThrowModifier({ ...npc, abilityScores: { ...npc.abilityScores, strength: 7 } }, "strength")).toBe(-2);
+  });
+
+  test("tracks death saves, stabilizes and resets on healing", () => {
+    const npc = { ...makeCampaignWithActor().actors[0], essential: true };
+    let dying = applyDamage(npc, 8);
+    expect(getDeathStatus(dying)).toBe("dying");
+    dying = applyDeathSave(dying, 1);
+    expect(getDeathSaves(dying).failures).toBe(2);
+    dying = applyDeathSave(dying, 10);
+    dying = applyDeathSave(dying, 19);
+    dying = applyDeathSave(dying, 10);
+    expect(getDeathSaves(dying)).toEqual({ successes: 0, failures: 0, status: "stable" });
+    expect(getDeathStatus(applyHealing(dying, 1))).toBe("alive");
+    expect(applyHealing(dying, 1).deathSaves).toBeUndefined();
+  });
+
+  test("handles natural 20, lethal failure, temporary HP, critical and massive damage", () => {
+    const actor = { ...makeCampaignWithActor().actors[0], essential: true };
+    const dying = applyDamage(actor, 8);
+    expect(applyDeathSave(dying, 20).hitPoints.current).toBe(1);
+    expect(getDeathStatus(applyDeathSave(applyDeathSave(dying, 1), 2))).toBe("dead");
+    const protectedActor = { ...dying, hitPoints: { ...dying.hitPoints, temporary: 3 } };
+    expect(getDeathSaves(applyDamage(protectedActor, 3)).failures).toBe(0);
+    expect(getDeathSaves(applyDamage(protectedActor, 4, true)).failures).toBe(2);
+    expect(getDeathStatus(applyDamage(actor, 16))).toBe("dead");
+    expect(() => applyHealing(applyDamage(actor, 16), 1)).toThrow(/revived/);
+    expect(() => applyDeathSave(dying, 21)).toThrow();
+  });
+
+  test("uses modified death-save totals but natural 1 and 20 retain their special effects", () => {
+    const actor = applyDamage({ ...makeCampaignWithActor().actors[0], essential: true }, 8);
+    expect(getDeathSaves(applyDeathSave(actor, 8, 11)).successes).toBe(1);
+    expect(getDeathSaves(applyDeathSave(actor, 12, 9)).failures).toBe(1);
+    expect(getDeathSaves(applyDeathSave(actor, 1, 15)).failures).toBe(2);
+    expect(applyDeathSave(actor, 20, 2).hitPoints.current).toBe(1);
+  });
+
+  test("stabilizes at zero HP and corrects death saves without silently reviving", () => {
+    const actor = applyDamage({ ...makeCampaignWithActor().actors[0], essential: true }, 8);
+    const stable = stabilizeActor(applyDeathSave(actor, 1));
+    expect(stable.hitPoints.current).toBe(0);
+    expect(getDeathSaves(stable)).toEqual({ successes: 0, failures: 0, status: "stable" });
+    expect(getDeathSaves(correctDeathSaves(stable, 2, 1))).toEqual({ successes: 2, failures: 1, status: "dying" });
+    expect(getDeathStatus(correctDeathSaves(actor, 0, 3))).toBe("dead");
+    expect(() => correctDeathSaves(actor, 3, 3)).toThrow();
+    expect(() => stabilizeActor(stable)).toThrow();
+  });
+
+  test("treats nonessential actors as dead at zero, and sheet HP edits as corrections", () => {
+    const npc = makeCampaignWithActor().actors[0];
+    const dead = applyDamage(npc, 8);
+    expect(getDeathStatus(dead)).toBe("dead");
+    const revived = updateActorHealthFromSheet(dead, { ...dead, hitPoints: { ...dead.hitPoints, current: 1 } });
+    expect(getDeathStatus(revived)).toBe("alive");
+    const essential = updateActorHealthFromSheet(dead, { ...dead, essential: true });
+    expect(getDeathStatus(essential)).toBe("dying");
+    const reloaded = normalizeCampaign(JSON.parse(JSON.stringify({ ...makeCampaignWithActor(), actors: [applyDeathSave(essential, 1)] })));
+    expect(getDeathSaves(reloaded.actors[0]).failures).toBe(2);
+  });
+
+  test("applies turn and round effects together to all affected actors", () => {
+    const campaign = makeCampaignWithActor();
+    const first = { ...campaign.actors[0], conditions: [{ id: "a", name: "A", durationType: "rounds" as const, remainingDuration: 2 }] };
+    const last = { ...first, id: "other", conditions: [
+      { id: "b", name: "B", durationType: "rounds" as const, remainingDuration: 2 },
+      { id: "c", name: "C", durationType: "turns" as const, remainingDuration: 1 },
+    ] };
+    const updated = advanceActorConditions({ ...campaign, actors: [first, last] }, last.id, [first.id, last.id]);
+    expect(updated.actors[0].conditions[0].remainingDuration).toBe(1);
+    expect(updated.actors[1].conditions).toEqual([{ id: "b", name: "B", durationType: "rounds", remainingDuration: 1 }]);
+  });
+
+  test("stores a death save and its history in the same campaign update", () => {
+    const campaign = makeCampaignWithActor();
+    const actor = applyDamage({ ...campaign.actors[0], essential: true }, 8);
+    const result = { ...rollMultipleDice({ dieType: 20, count: 1 }), rawTotal: 1, total: 1 };
+    const updated = recordActorSavingThrow({ ...campaign, actors: [actor] }, actor.id, result, true);
+    expect(getDeathSaves(updated.actors[0]).failures).toBe(2);
+    expect(updated.rollHistory).toEqual([result]);
+    const restored = normalizeCampaign(JSON.parse(JSON.stringify(updated)));
+    expect(getDeathSaves(restored.actors[0]).failures).toBe(2);
+    expect(restored.rollHistory).toEqual([result]);
+    expect(() => recordActorSavingThrow(updated, "missing", result, true)).toThrow(/no longer exists/);
+  });
+
+  test("persists the bonus dice and their effect on a death save together", () => {
+    const campaign = makeCampaignWithActor();
+    const actor = applyDamage({ ...campaign.actors[0], essential: true }, 8);
+    const result = {
+      ...rollMultipleDice({ dieType: 20, count: 1 }),
+      rawTotal: 8, total: 11,
+      bonusDice: { dieType: 4, count: 1, sign: 1 as const, rolls: [3] },
+    };
+    const updated = recordActorSavingThrow({ ...campaign, actors: [actor] }, actor.id, result, true);
+    const restored = normalizeCampaign(JSON.parse(JSON.stringify(updated)));
+    expect(getDeathSaves(restored.actors[0]).successes).toBe(1);
+    expect(restored.rollHistory[0].bonusDice).toEqual(result.bonusDice);
+    expect(restored.rollHistory[0].total).toBe(11);
+  });
+
+  test("merges unrelated actor edits and rejects conflicting health changes", () => {
+    const original = { ...makeCampaignWithActor().actors[0], essential: true };
+    const wounded = applyDamage(original, 1);
+    const renamed = { ...original, name: "New name" };
+    expect(mergeActorChanges(original, renamed, wounded)).toMatchObject({
+      name: "New name", hitPoints: { current: 7 },
+    });
+    expect(() => mergeActorChanges(original, applyDamage(original, 2), wounded)).toThrow(/changed/);
+    const dying = applyDamage(original, 8);
+    const failedSave = applyDeathSave(dying, 1);
+    const healed = applyHealing(dying, 1);
+    expect(() => mergeActorChanges(dying, healed, failedSave)).toThrow(/changed/);
+  });
+});
 
 describe("normalizeCampaign", () => {
   test("fills missing collections in a campaign", () => {
