@@ -33,6 +33,15 @@ import type {
   SkillName,
   Token,
 } from "@/types/campaigns";
+import {
+  correctDeathSaves,
+  getDeathSaves,
+  getDeathStatus,
+  isEssential,
+  savingThrowModifier,
+  stabilizeActor,
+  updateActorHealthFromSheet,
+} from "@/utils/campaigns";
 
 interface CharacterManagerProps {
   actors: Actor[];
@@ -65,6 +74,7 @@ interface ActorFormValues {
   challengeRating: string;
   abilityScores: AbilityScores;
   hitPoints: HitPoints;
+  essential: boolean;
   armorClass: number;
   speed: number;
   initiativeBonus: number;
@@ -129,6 +139,13 @@ const KIND_OPTIONS = [
   { value: "monster", label: "Monster" },
 ];
 
+const LIFE_STATE_BADGES = {
+  alive: { label: "Alive", color: "green" },
+  dying: { label: "Dying", color: "orange" },
+  stable: { label: "Stable", color: "blue" },
+  dead: { label: "Dead", color: "red" },
+} as const;
+
 const initialValues: ActorFormValues = {
   kind: "character",
   name: "",
@@ -151,6 +168,7 @@ const initialValues: ActorFormValues = {
     charisma: 10,
   },
   hitPoints: { current: 10, maximum: 10, temporary: 0 },
+  essential: true,
   armorClass: 10,
   speed: 30,
   initiativeBonus: 0,
@@ -191,10 +209,15 @@ export default function CharacterManager({
     null,
   );
   const [search, setSearch] = useState("");
+  const [deathCorrectionOpen, setDeathCorrectionOpen] = useState(false);
+  const [deathSuccesses, setDeathSuccesses] = useState<number | string>(0);
+  const [deathFailures, setDeathFailures] = useState<number | string>(0);
+  const [savingDeathState, setSavingDeathState] = useState(false);
   const [recentlyImportedImages, setRecentlyImportedImages] = useState<Token[]>(
     [],
   );
   const selectedActorDetailsRef = useRef<HTMLDivElement>(null);
+  const essentialTouched = useRef(false);
 
   const form = useForm<ActorFormValues>({
     mode: "controlled",
@@ -239,6 +262,7 @@ export default function CharacterManager({
   }, [actors, onSelectActor, selectedActorId]);
 
   const selectedActor = actors.find((actor) => actor.id === selectedActorId);
+  const lifeState = selectedActor ? getDeathStatus(selectedActor) : null;
   const filteredActors = actors.filter((actor) =>
     `${actor.name} ${actor.kind}`.toLowerCase().includes(search.toLowerCase()),
   );
@@ -279,6 +303,7 @@ export default function CharacterManager({
   }
 
   function openCreateForm() {
+    essentialTouched.current = false;
     setEditingActorId(null);
     setDuplicatingActorId(null);
     form.reset();
@@ -286,6 +311,7 @@ export default function CharacterManager({
   }
 
   function openActorForm(actor: Actor, mode: "edit" | "duplicate") {
+    essentialTouched.current = true;
     setEditingActorId(mode === "edit" ? actor.id : null);
     setDuplicatingActorId(mode === "duplicate" ? actor.id : null);
     form.setValues({
@@ -295,19 +321,20 @@ export default function CharacterManager({
         mode === "duplicate"
           ? ""
           : actor.kind === "character"
-            ? actor.playerName ?? ""
+            ? (actor.playerName ?? "")
             : "",
       race: actor.kind === "character" ? actor.race : "",
       className: actor.kind === "character" ? actor.className : "",
       level: actor.kind === "character" ? actor.level : 1,
-      background: actor.kind === "character" ? actor.background ?? "" : "",
+      background: actor.kind === "character" ? (actor.background ?? "") : "",
       alignment: actor.kind === "character" ? actor.alignment : "True Neutral",
-      role: actor.kind === "npc" ? actor.role ?? "" : "",
-      faction: actor.kind === "npc" ? actor.faction ?? "" : "",
-      size: actor.kind === "monster" ? actor.size ?? "Medium" : "Medium",
+      role: actor.kind === "npc" ? (actor.role ?? "") : "",
+      faction: actor.kind === "npc" ? (actor.faction ?? "") : "",
+      size: actor.kind === "monster" ? (actor.size ?? "Medium") : "Medium",
       challengeRating:
-        actor.kind === "monster" ? actor.challengeRating ?? "" : "",
+        actor.kind === "monster" ? (actor.challengeRating ?? "") : "",
       abilityScores: actor.abilityScores,
+      essential: isEssential(actor),
       hitPoints:
         mode === "duplicate"
           ? {
@@ -397,6 +424,8 @@ export default function CharacterManager({
       tokenImagePath: values.tokenImagePath,
       abilityScores: values.abilityScores,
       hitPoints: values.hitPoints,
+      essential: values.essential,
+      deathSaves: existingActor?.deathSaves,
       armorClass: values.armorClass,
       speed: values.speed,
       initiativeBonus: values.initiativeBonus,
@@ -442,9 +471,13 @@ export default function CharacterManager({
             } satisfies Monster);
 
     try {
+      const healthUpdatedActor = updateActorHealthFromSheet(
+        existingActor,
+        actor,
+      );
       const saved = existingActor
-        ? await onUpdateActor(actor)
-        : await onCreateActor(actor, values.placeOnScene);
+        ? await onUpdateActor(healthUpdatedActor)
+        : await onCreateActor(healthUpdatedActor, values.placeOnScene);
       if (!saved) {
         notifications.show({
           color: "red",
@@ -496,6 +529,45 @@ export default function CharacterManager({
     }
   }
 
+  async function handleReviveActor(actor: Actor) {
+    try {
+      const saved = await onUpdateActor({
+        ...actor,
+        hitPoints: { ...actor.hitPoints, current: 1 },
+        deathSaves: undefined,
+      });
+      if (!saved) throw new Error("The campaign could not be saved.");
+    } catch (error) {
+      console.error("Failed to revive actor:", error);
+      notifications.show({
+        color: "red",
+        title: "Actor not revived",
+        message: "The campaign could not be saved. Please try again.",
+      });
+    }
+  }
+
+  async function saveDeathState(actor: Actor, correction: boolean) {
+    if (savingDeathState) return;
+    setSavingDeathState(true);
+    try {
+      const updated = correction
+        ? correctDeathSaves(actor, Number(deathSuccesses), Number(deathFailures))
+        : stabilizeActor(actor);
+      if (!await onUpdateActor(updated)) throw new Error("The campaign could not be saved.");
+      setDeathCorrectionOpen(false);
+    } catch (error) {
+      console.error("Failed to update death saves:", error);
+      notifications.show({
+        color: "red",
+        title: "Death saves not updated",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setSavingDeathState(false);
+    }
+  }
+
   async function handlePlaceActor(actor: Actor) {
     if (isCombatMode) {
       notifications.show({
@@ -527,12 +599,22 @@ export default function CharacterManager({
 
   return (
     <>
+      <Modal opened={deathCorrectionOpen && Boolean(selectedActor)} onClose={() => setDeathCorrectionOpen(false)}
+        title="Correct death saves" centered>
+        <Stack>
+          <Text size="sm">Three successes stabilizes the actor; three failures marks them dead. Fewer than three of either marks them dying, including when correcting a stable or dead actor.</Text>
+          <NumberInput label="Successes" value={deathSuccesses} onChange={setDeathSuccesses} min={0} max={3} allowDecimal={false} />
+          <NumberInput label="Failures" value={deathFailures} onChange={setDeathFailures} min={0} max={3} allowDecimal={false} />
+          <Button loading={savingDeathState}
+            disabled={deathSuccesses === "" || deathFailures === "" ||
+              (Number(deathSuccesses) === 3 && Number(deathFailures) === 3)}
+            onClick={() => { if (selectedActor) void saveDeathState(selectedActor, true); }}>
+            Save correction
+          </Button>
+        </Stack>
+      </Modal>
       <Stack h="100%" p="sm" gap="sm">
-        <Button
-          size="sm"
-          disabled={isCombatMode}
-          onClick={openCreateForm}
-        >
+        <Button size="sm" disabled={isCombatMode} onClick={openCreateForm}>
           New actor
         </Button>
         {isCombatMode && (
@@ -547,7 +629,7 @@ export default function CharacterManager({
           value={search}
           onChange={(event) => setSearch(event.currentTarget.value)}
         />
-        <ScrollArea flex={1} mih={0}>
+        <ScrollArea flex={1} mih={0} offsetScrollbars>
           <Stack gap="sm">
             {actors.length === 0 ? (
               <Text c="dimmed" size="sm">
@@ -593,7 +675,7 @@ export default function CharacterManager({
             )}
             <Collapse expanded={Boolean(selectedActor)}>
               {selectedActor && (
-                <Stack ref={selectedActorDetailsRef} gap="xs" pt="xs">
+                <Stack ref={selectedActorDetailsRef} gap="sm" pt="xs">
                   <Group align="flex-start" wrap="nowrap">
                     {selectedActor.imageUrl && (
                       <Image
@@ -614,6 +696,14 @@ export default function CharacterManager({
                   </Group>
                   <Group gap="xs">
                     <Badge>{selectedActor.kind}</Badge>
+                    {lifeState && (
+                      <Badge
+                        color={LIFE_STATE_BADGES[lifeState].color}
+                        aria-label={`Life state: ${LIFE_STATE_BADGES[lifeState].label}`}
+                      >
+                        {LIFE_STATE_BADGES[lifeState].label}
+                      </Badge>
+                    )}
                     {selectedActor.kind === "character" && (
                       <>
                         <Badge variant="light">
@@ -653,16 +743,64 @@ export default function CharacterManager({
                   </Text>
                   <SimpleGrid cols={3} spacing="xs">
                     {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
-                      <Text key={value} size="xs">
+                      <Text key={value} size="sm">
                         {label.slice(0, 3).toUpperCase()}:{" "}
                         {selectedActor.abilityScores[value]}
                       </Text>
                     ))}
                   </SimpleGrid>
                   <Text size="sm">
-                    <strong>Saving throws:</strong>{" "}
+                    <strong>Saving throw proficiencies:</strong>{" "}
                     {formatList(selectedActor.savingThrows, formatAbilityName)}
                   </Text>
+                  <Text size="sm" fw={600}>
+                    Saving throw bonuses
+                  </Text>
+                  <SimpleGrid cols={3} spacing="xs">
+                    {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
+                      <Text key={value} size="sm">
+                        {label.slice(0, 3).toUpperCase()}:{" "}
+                        {formatBonus(savingThrowModifier(selectedActor, value))}
+                      </Text>
+                    ))}
+                  </SimpleGrid>
+                  {lifeState !== "alive" && isEssential(selectedActor) && (
+                    <>
+                      <Text size="sm">
+                        Death saves: {getDeathSaves(selectedActor).successes}{" "}
+                        successes, {getDeathSaves(selectedActor).failures}{" "}
+                        failures
+                      </Text>
+                      <Group gap="xs">
+                        {lifeState === "dying" && (
+                          <Button size="xs" variant="default" loading={savingDeathState}
+                            onClick={() => void saveDeathState(selectedActor, false)}>
+                            Mark stable
+                          </Button>
+                        )}
+                        <Button size="xs" variant="subtle" disabled={savingDeathState} onClick={() => {
+                          const saves = getDeathSaves(selectedActor);
+                          setDeathSuccesses(saves.successes);
+                          setDeathFailures(saves.failures);
+                          setDeathCorrectionOpen(true);
+                        }}>Correct death saves</Button>
+                      </Group>
+                    </>
+                  )}
+                  {lifeState === "stable" && (
+                    <Text size="xs" c="dimmed">
+                      Stable, but unconscious at 0 HP.
+                    </Text>
+                  )}
+                  {lifeState === "dead" && (
+                    <Button
+                      size="xs"
+                      variant="default"
+                      onClick={() => void handleReviveActor(selectedActor)}
+                    >
+                      Revive (set HP to 1)
+                    </Button>
+                  )}
                   <Text size="sm">
                     <strong>Skills:</strong>{" "}
                     {formatList(
@@ -782,11 +920,30 @@ export default function CharacterManager({
                 value={form.values.kind}
                 disabled={Boolean(editingActorId)}
                 onChange={(value) => {
-                  if (value === "character" || value === "npc" || value === "monster") {
+                  if (
+                    value === "character" ||
+                    value === "npc" ||
+                    value === "monster"
+                  ) {
                     form.setFieldValue("kind", value);
+                    if (!essentialTouched.current)
+                      form.setFieldValue("essential", value === "character");
                   }
                 }}
               />
+              <Checkbox
+                label="Essential"
+                description="Essential actors make death saves at 0 HP. Others are dead at 0 HP. Changing this at 0 HP resets death tracking."
+                checked={form.values.essential}
+                onChange={(event) => {
+                  essentialTouched.current = true;
+                  form.setFieldValue("essential", event.currentTarget.checked);
+                }}
+              />
+              <Text size="xs" c="dimmed">
+                Editing HP above 0 is a manual correction and revives a dead
+                actor.
+              </Text>
               <SimpleGrid cols={2}>
                 <TextInput
                   label="Name"
@@ -838,7 +995,8 @@ export default function CharacterManager({
                         const alignment = ALIGNMENTS.find(
                           (option) => option === value,
                         );
-                        if (alignment) form.setFieldValue("alignment", alignment);
+                        if (alignment)
+                          form.setFieldValue("alignment", alignment);
                       }
                     }}
                   />
@@ -1039,13 +1197,13 @@ export default function CharacterManager({
                 <Checkbox
                   label="Place token on the active scene"
                   description={
-                      isCombatMode
-                        ? "Exit Combat Mode before placing an actor."
-                        : canPlaceOnScene
-                          ? "The actor will also be placed in the first available grid cell."
-                          : "Select a scene with a map before placing a token."
+                    isCombatMode
+                      ? "Exit Combat Mode before placing an actor."
+                      : canPlaceOnScene
+                        ? "The actor will also be placed in the first available grid cell."
+                        : "Select a scene with a map before placing a token."
                   }
-                    disabled={!canPlaceOnScene || isCombatMode}
+                  disabled={!canPlaceOnScene || isCombatMode}
                   checked={form.values.placeOnScene}
                   onChange={(event) =>
                     form.setFieldValue(
@@ -1061,7 +1219,11 @@ export default function CharacterManager({
                 rows={2}
                 {...form.getInputProps("description")}
               />
-              <Textarea label="Notes" rows={2} {...form.getInputProps("notes")} />
+              <Textarea
+                label="Notes"
+                rows={2}
+                {...form.getInputProps("notes")}
+              />
               {isCombatMode && !editingActorId && (
                 <Text size="sm" c="yellow">
                   Creating or duplicating actors is disabled during combat.

@@ -1,9 +1,11 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   Badge,
   Button,
   Card,
+  Collapse,
   Group,
+  MultiSelect,
   NumberInput,
   ScrollArea,
   Select,
@@ -19,6 +21,9 @@ import {
   rollMultipleDice,
 } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
+import type { AbilityScoreName, Actor, PendingSavingThrow } from "@/types/campaigns";
+import { getDeathStatus, isEssential, savingThrowModifier } from "@/utils/campaigns";
+import { notifications } from "@mantine/notifications";
 import AnimatedDice from "./AnimatedDice";
 
 export interface DiceRollEntity {
@@ -29,20 +34,54 @@ export interface DiceRollEntity {
 
 interface DiceRollerProps {
   entities?: DiceRollEntity[];
+  actors?: Actor[];
   history?: DiceRollResult[];
   onRollRecorded?: (result: DiceRollResult) => void;
+  onActorRoll?: (actorId: string, result: DiceRollResult, deathSave: boolean, pendingId?: string) => Promise<boolean>;
   onClearHistory?: () => void;
+  combatActive?: boolean;
+  combatBusy?: boolean;
+  pendingSaves?: PendingSavingThrow[];
+  onRequireSaves?: (actorIds: string[], ability: AbilityScoreName, dc?: number) => void;
+  onCancelRequiredSave?: (id: string) => void;
 }
+
+const abilities: { value: AbilityScoreName; label: string }[] = [
+  { value: "strength", label: "Strength" },
+  { value: "dexterity", label: "Dexterity" },
+  { value: "constitution", label: "Constitution" },
+  { value: "intelligence", label: "Intelligence" },
+  { value: "wisdom", label: "Wisdom" },
+  { value: "charisma", label: "Charisma" },
+];
 
 export default function DiceRoller({
   entities = [],
+  actors = [],
   history,
   onRollRecorded,
+  onActorRoll,
   onClearHistory,
+  combatActive = false,
+  combatBusy = false,
+  pendingSaves = [],
+  onRequireSaves,
+  onCancelRequiredSave,
 }: DiceRollerProps) {
+  const [purpose, setPurpose] = useState<"general" | "saving" | "death">("general");
+  const [ability, setAbility] = useState<AbilityScoreName>("strength");
+  const [dc, setDc] = useState<number | string>("");
+  const [requiredActors, setRequiredActors] = useState<string[]>([]);
+  const [requestFormOpen, setRequestFormOpen] = useState(false);
+  const [requiredAbility, setRequiredAbility] = useState<AbilityScoreName>("dexterity");
+  const [requiredDc, setRequiredDc] = useState<number | string>("");
+  const [selectedPendingId, setSelectedPendingId] = useState<string | null>(null);
   const [diceSize, setDiceSize] = useState("20");
   const [diceCount, setDiceCount] = useState<number | string>(1);
   const [modifier, setModifier] = useState<number | string>(0);
+  const [bonusDie, setBonusDie] = useState("none");
+  const [bonusCount, setBonusCount] = useState<number | string>(1);
+  const [bonusSign, setBonusSign] = useState<"add" | "subtract">("add");
   const [rollMode, setRollMode] = useState<
     "normal" | "advantage" | "disadvantage"
   >("normal");
@@ -52,49 +91,124 @@ export default function DiceRoller({
   const [lastResult, setLastResult] = useState<DiceRollResult | null>(null);
   const [animationResult, setAnimationResult] =
     useState<DiceRollResult | null>(null);
+  const [resultSummary, setResultSummary] = useState("");
+  const [isRolling, setIsRolling] = useState(false);
+  const rolling = useRef(false);
   const componentId = useId();
 
+  const isGeneral = purpose === "general";
+  const isDeathSave = purpose === "death";
   const count = typeof diceCount === "number" ? diceCount : Number(diceCount);
   const modifierValue =
     typeof modifier === "number" ? modifier : Number(modifier);
   const isCountValid =
     Number.isInteger(count) && count >= 1 && count <= MAX_DICE_COUNT;
   const isModifierValid = Number.isSafeInteger(modifierValue);
-  const supportsAdvantage = diceSize === "20" && count === 1;
+  const supportsAdvantage = !isGeneral || (diceSize === "20" && count === 1);
   const mode = supportsAdvantage ? rollMode : "normal";
   const selectedEntity = entities.find(
     (entity) => entity.id === selectedEntityId,
   );
+  const selectedActor = actors.find((actor) => actor.id === selectedEntityId);
+  const rollEntity = isGeneral ? selectedEntity : selectedActor && {
+    id: selectedActor.id,
+    name: selectedActor.name,
+    type: selectedActor.kind,
+  };
   const rollHistory = history ?? localHistory;
-  const canRoll = isCountValid && isModifierValid;
+  const selectedPending = pendingSaves.find((save) => save.id === selectedPendingId);
+  const matchingSaves = purpose === "saving"
+    ? pendingSaves.filter((save) => save.actorId === selectedEntityId && save.ability === ability)
+    : [];
+  const ambiguousSave = !selectedPendingId && matchingSaves.length > 1;
+  const activePending = selectedPending ?? (!selectedPendingId && matchingSaves.length === 1
+    ? matchingSaves[0]
+    : undefined);
+  const effectiveDc = activePending?.dc ?? dc;
+  const validDc = effectiveDc === "" ||
+    (Number.isSafeInteger(Number(effectiveDc)) && Number(effectiveDc) >= 0);
+  const bonusCountValue = Number(bonusCount);
+  const validBonus = bonusDie === "none" || (Number.isInteger(bonusCountValue) &&
+    bonusCountValue >= 1 && bonusCountValue <= MAX_DICE_COUNT);
+  const baseModifier = !isGeneral && !isDeathSave && selectedActor
+    ? savingThrowModifier(selectedActor, ability) : 0;
+  const maxDiceTotal = isGeneral ? count * Number(diceSize) : 20 +
+    (bonusDie === "none" ? 0 : bonusCountValue * Number(bonusDie));
+  const safeTotal = Number.isSafeInteger(modifierValue + baseModifier + maxDiceTotal) &&
+    Number.isSafeInteger(modifierValue + baseModifier - maxDiceTotal);
+  const canRoll = !isRolling && !combatBusy && !ambiguousSave &&
+    (!selectedPendingId || Boolean(selectedPending)) && (isGeneral
+    ? isCountValid && isModifierValid && safeTotal
+    : Boolean(selectedActor && onActorRoll &&
+        modifier !== "" && isModifierValid && validBonus && safeTotal &&
+        (isDeathSave
+          ? isEssential(selectedActor) && getDeathStatus(selectedActor) === "dying"
+          : validDc)));
   const canClearHistory = history === undefined || onClearHistory !== undefined;
 
-  function handleRoll() {
-    if (!canRoll) return;
+  async function handleRoll() {
+    if (!canRoll || rolling.current) return;
 
     const result = rollMultipleDice({
-      dieType: Number(diceSize),
-      count,
-      modifier: modifierValue,
+      dieType: isGeneral ? Number(diceSize) : 20,
+      count: isGeneral ? count : 1,
+      modifier: modifierValue + baseModifier,
       mode,
+      bonusDice: !isGeneral && bonusDie !== "none"
+        ? { dieType: Number(bonusDie), count: bonusCountValue, sign: bonusSign === "add" ? 1 : -1 }
+        : undefined,
     });
-    const recordedResult = selectedEntity
+    const abilityLabel = abilities.find((item) => item.value === ability)?.label ?? ability;
+    const label = isGeneral ? undefined : isDeathSave
+      ? "Death saving throw"
+      : `${abilityLabel} saving throw${effectiveDc === "" ? "" : ` vs DC ${Number(effectiveDc)}`}`;
+    const recordedResult = rollEntity
       ? {
           ...result,
-          entityId: selectedEntity.id,
-          entityName: selectedEntity.name,
-          entityType: selectedEntity.type,
+          label,
+          entityId: rollEntity.id,
+          entityName: rollEntity.name,
+          entityType: rollEntity.type,
         }
-      : result;
+      : { ...result, label };
+
+    if (!isGeneral) {
+      if (!selectedActor || !onActorRoll) return;
+      rolling.current = true;
+      setIsRolling(true);
+      try {
+        const saved = activePending
+          ? await onActorRoll(selectedActor.id, recordedResult, isDeathSave, activePending.id)
+          : await onActorRoll(selectedActor.id, recordedResult, isDeathSave);
+        if (!saved) return;
+        setSelectedPendingId(null);
+      } catch (error) {
+        console.error("Failed to record saving throw:", error);
+        notifications.show({
+          color: "red",
+          title: "Saving throw not recorded",
+          message: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      } finally {
+        rolling.current = false;
+        setIsRolling(false);
+      }
+    } else {
+      onRollRecorded?.(recordedResult);
+    }
 
     setLastResult(recordedResult);
+    setResultSummary(isGeneral ? "" : isDeathSave
+      ? result.rawTotal === 20 ? "Natural 20: regain 1 HP"
+        : result.rawTotal === 1 ? "Natural 1: two failures"
+          : result.total >= 10 ? "Success" : "Failure"
+      : effectiveDc === "" ? "" : result.total >= Number(effectiveDc) ? "Success" : "Failure");
     if (history === undefined) {
       setLocalHistory((previous) =>
         [recordedResult, ...previous].slice(0, MAX_ROLL_HISTORY),
       );
     }
-    onRollRecorded?.(recordedResult);
-
     if (rollerMode === "animated") {
       setAnimationResult(recordedResult);
     }
@@ -107,10 +221,83 @@ export default function DiceRoller({
       onClearHistory?.();
     }
     setLastResult(null);
+    setResultSummary("");
+  }
+
+  function changeRequirements(change: () => void): boolean {
+    try {
+      change();
+      return true;
+    } catch (error) {
+      console.error("Failed to update required saves:", error);
+      notifications.show({
+        color: "red",
+        title: "Required saves not updated",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   return (
-    <Stack gap="sm" h="100%" style={{ minHeight: 0 }}>
+    <ScrollArea h="100%" offsetScrollbars>
+    <Stack gap="sm">
+      {combatActive && onRequireSaves && onCancelRequiredSave && (
+        <Card withBorder p="sm">
+          <Stack gap="xs">
+            <Text fw={700}>Required saving throws</Text>
+            <Button size="xs" variant="light" onClick={() => setRequestFormOpen((open) => !open)}>
+              {requestFormOpen ? "Close required save form" : "Add required saves"}
+            </Button>
+            <Collapse expanded={requestFormOpen}>
+              <Stack gap="xs">
+                <Text size="xs" c="dimmed">These saves must be resolved before advancing the turn.</Text>
+                <MultiSelect label="Actors requiring a save" searchable data={actors.map((actor) => ({
+                  value: actor.id, label: `${actor.name} (${actor.kind})`,
+                }))} value={requiredActors} onChange={setRequiredActors} />
+                <Group grow>
+                  <Select label="Required ability" data={abilities} value={requiredAbility} allowDeselect={false}
+                    onChange={(value) => {
+                      const selected = abilities.find((item) => item.value === value);
+                      if (selected) setRequiredAbility(selected.value);
+                    }} />
+                  <NumberInput label="Required DC (optional)" value={requiredDc} onChange={setRequiredDc}
+                    min={0} allowDecimal={false} />
+                </Group>
+                <Button size="xs" disabled={combatBusy || requiredActors.length === 0 ||
+                  (requiredDc !== "" && (!Number.isSafeInteger(Number(requiredDc)) || Number(requiredDc) < 0))}
+                  onClick={() => {
+                    if (changeRequirements(() => onRequireSaves(requiredActors, requiredAbility, requiredDc === "" ? undefined : Number(requiredDc)))) {
+                      setRequiredActors([]);
+                      setRequestFormOpen(false);
+                    }
+                  }}>Require saves</Button>
+              </Stack>
+            </Collapse>
+            {pendingSaves.map((save) => {
+              const actor = actors.find((item) => item.id === save.actorId);
+              const abilityLabel = abilities.find((item) => item.value === save.ability)?.label ?? save.ability;
+              return (
+                <Group key={save.id} justify="space-between">
+                  <Text size="sm">{actor?.name ?? "Unknown actor"}: {abilityLabel}{save.dc === undefined ? "" : ` vs DC ${save.dc}`}</Text>
+                  <Group gap="xs">
+                    <Button size="xs" variant="light" disabled={!actor || combatBusy} onClick={() => {
+                      setPurpose("saving");
+                      setSelectedEntityId(save.actorId);
+                      setAbility(save.ability);
+                      setDc(save.dc ?? "");
+                      setSelectedPendingId(save.id);
+                    }}>Roll required save</Button>
+                    <Button size="xs" color="red" variant="subtle" disabled={combatBusy || isRolling} onClick={() => {
+                      if (changeRequirements(() => onCancelRequiredSave(save.id)) && selectedPendingId === save.id) setSelectedPendingId(null);
+                    }}>Cancel requirement</Button>
+                  </Group>
+                </Group>
+              );
+            })}
+          </Stack>
+        </Card>
+      )}
       <Card withBorder p="sm">
         <Stack gap="sm">
           <Text component="h2" fw={700} size="lg">
@@ -118,42 +305,135 @@ export default function DiceRoller({
           </Text>
 
           <Select
-            id={`${componentId}-die-type`}
-            aria-label="Die type"
-            label="Die type"
-            value={diceSize}
+            label="Roll type"
+            value={purpose}
+            allowDeselect={false}
+            data={[
+              { value: "general", label: "General roll" },
+              { value: "saving", label: "Saving throw" },
+              { value: "death", label: "Death saving throw" },
+            ]}
             onChange={(value) => {
-              if (!value) return;
-              setDiceSize(value);
-              if (value !== "20") setRollMode("normal");
+              if (value === "general" || value === "saving" || value === "death") {
+                setSelectedPendingId(null);
+                setPurpose(value);
+                if (value !== "general" && !actors.some((actor) => actor.id === selectedEntityId)) {
+                  setSelectedEntityId(null);
+                }
+              }
             }}
-            data={DICE_TYPES.map((sides) => ({
-              value: String(sides),
-              label: `d${sides}`,
-            }))}
           />
 
-          <Group grow>
-            <NumberInput
-              id={`${componentId}-dice-count`}
-              label="Number of dice"
-              value={diceCount}
+          {isGeneral && (
+            <Select
+              id={`${componentId}-die-type`}
+              aria-label="Die type"
+              label="Die type"
+              value={diceSize}
               onChange={(value) => {
-                setDiceCount(value);
-                if (Number(value) !== 1) setRollMode("normal");
+                if (!value) return;
+                setDiceSize(value);
+                if (value !== "20") setRollMode("normal");
               }}
-              min={1}
-              max={MAX_DICE_COUNT}
-              allowDecimal={false}
+              data={DICE_TYPES.map((sides) => ({
+                value: String(sides),
+                label: `d${sides}`,
+              }))}
             />
-            <NumberInput
-              id={`${componentId}-modifier`}
-              label="Modifier"
-              value={modifier}
-              onChange={setModifier}
-              allowDecimal={false}
+          )}
+
+          {!isGeneral && (
+            <Select
+              label="Actor"
+              placeholder="Choose an actor"
+              searchable
+              value={selectedEntityId}
+              disabled={Boolean(selectedPending)}
+              onChange={setSelectedEntityId}
+              data={actors.map((actor) => ({
+                value: actor.id,
+                label: `${actor.name} (${actor.kind})`,
+              }))}
             />
-          </Group>
+          )}
+
+          {purpose === "saving" && (
+            <>
+              <Select
+                label="Ability"
+                data={abilities}
+                value={ability}
+                disabled={Boolean(selectedPending)}
+                allowDeselect={false}
+                onChange={(value) => {
+                  const selected = abilities.find((item) => item.value === value);
+                  if (selected) setAbility(selected.value);
+                }}
+              />
+              {selectedActor && (
+                <Text size="xs" c="dimmed">
+                  Ability and proficiency bonus: {savingThrowModifier(selectedActor, ability) >= 0 ? "+" : ""}
+                  {savingThrowModifier(selectedActor, ability)}
+                </Text>
+              )}
+            </>
+          )}
+
+          {(
+            <Group grow>
+              {isGeneral && (
+                <NumberInput
+                  id={`${componentId}-dice-count`}
+                  label="Number of dice"
+                  value={diceCount}
+                  onChange={(value) => {
+                    setDiceCount(value);
+                    if (Number(value) !== 1) setRollMode("normal");
+                  }}
+                  min={1}
+                  max={MAX_DICE_COUNT}
+                  allowDecimal={false}
+                />
+              )}
+              <NumberInput
+                id={`${componentId}-modifier`}
+                label={isGeneral ? "Modifier" : "Additional modifier"}
+                value={modifier}
+                onChange={setModifier}
+                allowDecimal={false}
+              />
+              {purpose === "saving" && (
+                <NumberInput label="DC (optional)" value={effectiveDc} onChange={setDc}
+                  disabled={activePending?.dc !== undefined}
+                  min={0} allowDecimal={false} />
+              )}
+            </Group>
+          )}
+
+          {!isGeneral && (
+            <Group grow align="flex-end">
+              <Select
+                label="Bonus dice"
+                value={bonusDie}
+                allowDeselect={false}
+                data={[{ value: "none", label: "None" }, ...DICE_TYPES.map((sides) => ({
+                  value: String(sides), label: `d${sides}`,
+                }))]}
+                onChange={(value) => { if (value) setBonusDie(value); }}
+              />
+              {bonusDie !== "none" && (
+                <>
+                  <NumberInput label="Bonus dice count" value={bonusCount} onChange={setBonusCount}
+                    min={1} max={MAX_DICE_COUNT} allowDecimal={false} />
+                  <Select label="Bonus dice operation" value={bonusSign} allowDeselect={false}
+                    data={[{ value: "add", label: "Add" }, { value: "subtract", label: "Subtract" }]}
+                    onChange={(value) => {
+                      if (value === "add" || value === "subtract") setBonusSign(value);
+                    }} />
+                </>
+              )}
+            </Group>
+          )}
 
           {supportsAdvantage && (
             <div>
@@ -177,7 +457,7 @@ export default function DiceRoller({
             </div>
           )}
 
-          {entities.length > 0 && (
+          {isGeneral && entities.length > 0 && (
             <Select
               id={`${componentId}-entity`}
               aria-label="Attach roll to character or monster"
@@ -194,9 +474,28 @@ export default function DiceRoller({
             />
           )}
 
-          <Button onClick={handleRoll} disabled={!canRoll}>
-            Roll {isCountValid ? count : 1}d{diceSize}
-            {isModifierValid && modifierValue !== 0
+          {!isGeneral && (!actors.length || !onActorRoll) && (
+            <Text size="xs" c="dimmed">Saving throws require a campaign actor.</Text>
+          )}
+          {selectedPendingId && (
+            <Group>
+              <Text size="xs">{selectedPending ? "Rolling a required saving throw." : "This requirement is no longer pending."}</Text>
+              <Button size="xs" variant="subtle" onClick={() => setSelectedPendingId(null)}>Change selection</Button>
+            </Group>
+          )}
+          {!selectedPendingId && activePending && (
+            <Text size="xs">This roll will resolve the matching required saving throw.</Text>
+          )}
+          {ambiguousSave && (
+            <Text size="xs" c="orange">Multiple required saves match. Choose one above before rolling.</Text>
+          )}
+          {isDeathSave && selectedActor &&
+            (!isEssential(selectedActor) || getDeathStatus(selectedActor) !== "dying") && (
+              <Text size="xs" c="dimmed">Death saves require an essential actor who is dying at 0 HP.</Text>
+            )}
+          <Button onClick={() => void handleRoll()} disabled={!canRoll}>
+            {isGeneral ? `Roll ${isCountValid ? count : 1}d${diceSize}` : isDeathSave ? "Roll death save" : "Roll saving throw"}
+            {isGeneral && isModifierValid && modifierValue !== 0
               ? ` ${modifierValue > 0 ? "+" : "−"} ${Math.abs(modifierValue)}`
               : ""}
           </Button>
@@ -226,9 +525,12 @@ export default function DiceRoller({
               : `${lastResult.rolls.join(" / ")} (${lastResult.mode}; kept ${lastResult.keptRoll})`}
             {lastResult.modifier === 0
               ? ""
-              : ` ${lastResult.modifier > 0 ? "+" : "−"} ${Math.abs(lastResult.modifier)}`}{" "}
+              : ` ${lastResult.modifier > 0 ? "+" : "−"} ${Math.abs(lastResult.modifier)}`}
+            {lastResult.bonusDice && ` ${lastResult.bonusDice.sign === 1 ? "+" : "−"} ${lastResult.bonusDice.count}d${lastResult.bonusDice.dieType} (${lastResult.bonusDice.rolls.join(" + ")})`}{" "}
             = <strong>{lastResult.total}</strong>
           </Text>
+          {lastResult.label && <Text size="xs">{lastResult.label}</Text>}
+          {resultSummary && <Text size="sm" role="status">{resultSummary}</Text>}
           {lastResult.entityName && (
             <Text size="xs" c="dimmed" mt={4}>
               Roll for {lastResult.entityName}
@@ -250,8 +552,7 @@ export default function DiceRoller({
         </Button>
       </Group>
 
-      <ScrollArea flex={1} mih={0}>
-        <Stack gap="xs">
+      <Stack gap="xs">
           {rollHistory.length === 0 ? (
             <Text size="sm" c="dimmed" ta="center">
               Your rolls will appear here.
@@ -268,12 +569,14 @@ export default function DiceRoller({
                     {roll.total}
                   </Text>
                 </Group>
+                {roll.label && <Text size="xs">{roll.label}</Text>}
                 <Text size="xs" c="dimmed">
                   {roll.rolls.join(" / ")}
                   {roll.keptRoll === undefined ? "" : `; kept ${roll.keptRoll}`}
                   {roll.modifier === 0
                     ? ""
                     : `; modifier ${roll.modifier > 0 ? "+" : ""}${roll.modifier}`}
+                  {roll.bonusDice && `; ${roll.bonusDice.sign === 1 ? "+" : "−"} ${roll.bonusDice.count}d${roll.bonusDice.dieType}: ${roll.bonusDice.rolls.join(" + ")}`}
                 </Text>
                 {roll.entityName && (
                   <Text size="xs" c="dimmed">
@@ -284,8 +587,7 @@ export default function DiceRoller({
               </Card>
             ))
           )}
-        </Stack>
-      </ScrollArea>
+      </Stack>
 
       <AnimatePresence>
         {animationResult && (
@@ -297,10 +599,12 @@ export default function DiceRoller({
             diceType={String(animationResult.dieType)}
             mode={animationResult.mode}
             keptRoll={animationResult.keptRoll}
+            bonusDice={animationResult.bonusDice}
             onClose={() => setAnimationResult(null)}
           />
         )}
       </AnimatePresence>
     </Stack>
+    </ScrollArea>
   );
 }

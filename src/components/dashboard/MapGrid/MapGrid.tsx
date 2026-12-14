@@ -38,6 +38,12 @@ interface MapGridProps {
   onMoveToken: (tokenId: string, row: number, col: number) => void;
   onCombatModeChange: (combatMode: boolean) => void;
   onUpdateActor: (actor: Actor) => Promise<boolean>;
+  onAdvanceConditions: (endingActorId: string, roundActorIds: string[]) => Promise<boolean>;
+  onTurnChange?: (actorId: string, tokenId: string, round: number) => void;
+  deathSaveRequired?: boolean;
+  pendingSaveCount?: number;
+  onOpenDice?: () => void;
+  onOverrideSaves?: () => void;
 }
 
 export function MapGrid({
@@ -56,6 +62,12 @@ export function MapGrid({
   onMoveToken,
   onCombatModeChange,
   onUpdateActor,
+  onAdvanceConditions,
+  onTurnChange,
+  deathSaveRequired,
+  pendingSaveCount,
+  onOpenDice,
+  onOverrideSaves,
 }: MapGridProps) {
   const [movementPath, setMovementPath] = useState<GridPosition[]>([]);
   const [isMoving, setIsMoving] = useState(false);
@@ -235,7 +247,7 @@ export function MapGrid({
     }
 
     const shouldLeaveCombat = await confirm(
-      "Switching to Exploration Mode will end this combat and discard its initiative order. Continue?",
+      "Switching to Exploration Mode will end this combat and discard its initiative order and pending saving throw requirements. Continue?",
       {
         title: "Leave Combat Mode",
         kind: "warning",
@@ -332,6 +344,12 @@ export function MapGrid({
             onHoverActor={onHoverActor}
             onActiveTokenChange={setInitiativeActiveTokenId}
             onUpdateActor={onUpdateActor}
+            onAdvanceConditions={onAdvanceConditions}
+            onTurnChange={onTurnChange}
+            deathSaveRequired={deathSaveRequired}
+            pendingSaveCount={pendingSaveCount}
+            onOpenDice={onOpenDice}
+            onOverrideSaves={onOverrideSaves}
             onEndCombat={endCombatMode}
           />
         )}

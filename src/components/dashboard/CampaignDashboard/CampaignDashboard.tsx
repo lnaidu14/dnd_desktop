@@ -13,7 +13,13 @@ import {
   saveTokenAsset,
   getImageSize,
 } from "@/utils/assets";
-import { deleteCampaignActor, updateCampaignActor } from "@/utils/campaigns";
+import {
+  advanceActorConditions,
+  deleteCampaignActor,
+  mergeActorChanges,
+  recordActorSavingThrow,
+  updateCampaignActor,
+} from "@/utils/campaigns";
 import {
   campaignStorage,
   type CampaignSaves,
@@ -53,6 +59,8 @@ import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
+import { CampaignSaveQueue } from "@/utils/campaignSaveQueue";
+import { useCombatSaveRequirements } from "./useCombatSaveRequirements";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
@@ -65,6 +73,8 @@ interface SceneFormValues {
   name: string;
   mapImage: string | null;
 }
+
+const SIDEBAR_WIDTH = "clamp(320px, 45vw, 400px)";
 
 function formatSaveDate(value?: string): string {
   if (!value) return "Date unavailable";
@@ -84,6 +94,10 @@ export function CampaignDashboard({
     "scenes" | "actors" | "dice" | "settings"
   >("scenes");
   const [isCombatMode, setIsCombatMode] = useState(false);
+  const [mapGeneration, setMapGeneration] = useState(0);
+  const saveQueue = useRef(new CampaignSaveQueue(campaign));
+  const leaving = useRef(false);
+  const [isLeaving, setIsLeaving] = useState(false);
 
   const sceneForm = useForm<SceneFormValues>({
     mode: "controlled",
@@ -171,6 +185,7 @@ export function CampaignDashboard({
       (token) => token.row !== undefined && token.col !== undefined,
     ) ?? [];
   const campaignActors = campaign.actors ?? [];
+  const combatSaves = useCombatSaveRequirements(campaignActors, () => saveQueue.current.getLatest().actors);
   const actorIds = new Set(campaignActors.map((actor) => actor.id));
   const rollableTokens = [
     ...new Map(
@@ -297,19 +312,9 @@ export function CampaignDashboard({
   function handleMoveToken(tokenId: string, row: number, col: number) {
     if (!activeScene) return;
 
-    const updatedTokens = activeScene.tokens.map((token) =>
-      token.id === tokenId
-        ? {
-            ...token,
-            row,
-            col,
-          }
-        : token,
+    void updateSceneTokens(activeScene.id, (tokens) =>
+      tokens.map((token) => token.id === tokenId ? { ...token, row, col } : token),
     );
-
-    handleUpdateActiveScene({
-      tokens: updatedTokens,
-    });
   }
 
   async function handleImportToken(): Promise<Token | null> {
@@ -371,13 +376,19 @@ export function CampaignDashboard({
     }
   }
 
-  // Save changes to disk and lift state up
-  async function saveAndEmit(updatedCampaign: Campaign): Promise<boolean> {
-    try {
-      await onUpdateCampaign(updatedCampaign);
-      void refreshCampaignSaves();
+  function saveAndEmit(update: (current: Campaign) => Campaign): Promise<boolean> {
+    if (leaving.current) {
+      notifications.show({
+        title: "Campaign is closing",
+        message: "Wait for the campaign to close before making changes.",
+        color: "yellow",
+      });
+      return Promise.resolve(false);
+    }
+    return saveQueue.current.update(update, onUpdateCampaign).then((changed) => {
+      if (changed) void refreshCampaignSaves();
       return true;
-    } catch (err) {
+    }, (err: unknown) => {
       console.error("Failed to save campaign bundle:", err);
       notifications.show({
         title: "Campaign could not be saved",
@@ -385,7 +396,23 @@ export function CampaignDashboard({
         color: "red",
       });
       return false;
-    }
+    });
+  }
+
+  function handleBack() {
+    if (leaving.current) return;
+    leaving.current = true;
+    setIsLeaving(true);
+    void saveQueue.current.run(async () => onBack()).catch((error: unknown) => {
+      console.error("Failed to leave campaign:", error);
+      notifications.show({
+        title: "Campaign could not be closed",
+        message: error instanceof Error ? error.message : String(error),
+        color: "red",
+      });
+      leaving.current = false;
+      setIsLeaving(false);
+    });
   }
 
   async function refreshCampaignSaves() {
@@ -449,12 +476,13 @@ export function CampaignDashboard({
 
     setIsSavingManualSnapshot(true);
     try {
-      await onUpdateCampaign(campaign);
-      await campaignStorage.saveManualSnapshot(
-        campaign.id,
-        slot,
-        manualSaveName,
-        manualSaveDescription,
+      await saveQueue.current.run(() =>
+        campaignStorage.saveManualSnapshot(
+          campaign.id,
+          slot,
+          manualSaveName,
+          manualSaveDescription,
+        ),
       );
       await refreshCampaignSaves();
       setIsSaveModalOpen(false);
@@ -488,7 +516,7 @@ export function CampaignDashboard({
       return;
     }
     const confirmed = await confirm(
-      `Load ${saveName}? Your current campaign will be kept as the new autosave before switching.`,
+      `Load ${saveName}? Your current campaign will be kept as the new autosave before switching.${isCombatMode ? " This ends combat and discards its initiative and pending saves." : ""}`,
       { title: "Load campaign save", kind: "warning" },
     );
     if (!confirmed) return;
@@ -496,11 +524,18 @@ export function CampaignDashboard({
     const saveKey = saveSlot === "auto" ? "auto" : `slot-${saveSlot}`;
     setLoadingSaveKey(saveKey);
     try {
-      const restoredCampaign =
-        saveSlot === "auto"
+      await saveQueue.current.run(async () => {
+        const restored = saveSlot === "auto"
           ? await campaignStorage.restoreAutoSave(campaign.id)
           : await campaignStorage.restoreManualSave(campaign.id, saveSlot);
-      onCampaignRestored(restoredCampaign);
+        saveQueue.current.replace(restored);
+        onCampaignRestored(restored);
+        if (isCombatMode) {
+          combatSaves.reset();
+          setIsCombatMode(false);
+          setMapGeneration((generation) => generation + 1);
+        }
+      });
       await refreshCampaignSaves();
       setIsLoadModalOpen(false);
       notifications.show({
@@ -571,7 +606,7 @@ export function CampaignDashboard({
       return false;
     }
 
-    let updatedScenes = campaign.scenes;
+    let placedToken: Token | undefined;
 
     if (placeOnScene) {
       if (!activeScene) return false;
@@ -585,27 +620,61 @@ export function CampaignDashboard({
         return false;
       }
 
-      const placedToken = createActorToken(actor, position.row, position.col);
-      updatedScenes = campaign.scenes.map((scene) =>
-        scene.id === activeScene.id
-          ? { ...scene, tokens: [...(scene.tokens ?? []), placedToken] }
-          : scene,
-      );
+      placedToken = createActorToken(actor, position.row, position.col);
     }
 
-    return saveAndEmit({
-      ...campaign,
-      actors: [...(campaign.actors ?? []), actor],
-      scenes: updatedScenes,
-    });
+    const tokenToPlace = placedToken;
+    return saveAndEmit((current) => ({
+      ...current,
+      actors: [...current.actors, actor],
+      scenes: tokenToPlace
+        ? current.scenes.map((scene) => scene.id === activeScene?.id
+            ? { ...scene, tokens: [...scene.tokens, tokenToPlace] }
+            : scene)
+        : current.scenes,
+    }));
   }
 
   async function handleUpdateActor(updatedActor: Actor) {
-    if (!campaign.actors.some((actor) => actor.id === updatedActor.id)) {
-      return false;
-    }
+    const original = campaign.actors.find((actor) => actor.id === updatedActor.id);
+    if (!original) return false;
+    return saveAndEmit((current) => {
+      const currentActor = current.actors.find((actor) => actor.id === updatedActor.id);
+      if (!currentActor) throw new Error("Actor no longer exists.");
+      return updateCampaignActor(current, mergeActorChanges(original, updatedActor, currentActor));
+    });
+  }
 
-    return saveAndEmit(updateCampaignActor(campaign, updatedActor));
+  function handleCombatModeChange(enabled: boolean) {
+    setIsCombatMode(enabled);
+    if (!enabled) combatSaves.reset();
+  }
+
+  async function handleAdvanceConditions(endingActorId: string, roundActorIds: string[]) {
+    if (!combatSaves.beginAdvance()) return false;
+    try {
+      return await saveAndEmit((current) => {
+        if (!combatSaves.canAdvance(current.actors)) {
+          throw new Error("Resolve the required saving throws before advancing.");
+        }
+        return advanceActorConditions(current, endingActorId, roundActorIds);
+      });
+    } finally {
+      combatSaves.endAdvance();
+    }
+  }
+
+  async function handleActorRoll(actorId: string, result: DiceRollResult, deathSave: boolean, pendingId?: string) {
+    const turnKey = combatSaves.currentTurnKey();
+    const saved = await saveAndEmit((current) => {
+      if (pendingId && !combatSaves.hasPendingSave(pendingId, actorId)) {
+        throw new Error("This saving throw is no longer pending.");
+      }
+      return recordActorSavingThrow(current, actorId, result, deathSave);
+    });
+    if (!saved) return false;
+    combatSaves.completeRoll(actorId, deathSave, turnKey, pendingId);
+    return true;
   }
 
   async function handleDeleteActor(actor: Actor) {
@@ -628,7 +697,7 @@ export function CampaignDashboard({
 
     if (!confirmed) return false;
 
-    const saved = await saveAndEmit(deleteCampaignActor(campaign, actor.id));
+    const saved = await saveAndEmit((current) => deleteCampaignActor(current, actor.id));
     if (saved) {
       setSelectedTokenId(null);
       setSelectedActorId((selectedId) =>
@@ -674,47 +743,52 @@ export function CampaignDashboard({
     if (!position) return false;
 
     const placedToken = createActorToken(actor, position.row, position.col);
-    const updatedCampaign: Campaign = {
-      ...campaign,
-      scenes: campaign.scenes.map((scene) =>
+    return saveAndEmit((current) => ({
+      ...current,
+      scenes: current.scenes.map((scene) =>
         scene.id === activeScene.id
           ? { ...scene, tokens: [...(scene.tokens ?? []), placedToken] }
           : scene,
       ),
-    };
-
-    return saveAndEmit(updatedCampaign);
+    }));
   }
 
   async function handleDiceRollRecorded(result: DiceRollResult) {
-    await saveAndEmit({
-      ...campaign,
-      rollHistory: [result, ...(campaign.rollHistory ?? [])].slice(
+    await saveAndEmit((current) => ({
+      ...current,
+      rollHistory: [result, ...(current.rollHistory ?? [])].slice(
         0,
         MAX_ROLL_HISTORY,
       ),
-    });
+    }));
   }
 
   async function handleClearDiceRollHistory() {
-    await saveAndEmit({
-      ...campaign,
+    await saveAndEmit((current) => ({
+      ...current,
       rollHistory: [],
-    });
+    }));
   }
 
   // Update properties on the active scene directly
   async function handleUpdateActiveScene(updatedFields: Partial<Scene>) {
     if (!campaign.activeSceneId) return;
 
-    const updatedCampaign: Campaign = {
-      ...campaign,
-      scenes: campaign.scenes.map((sc) =>
+    await saveAndEmit((current) => ({
+      ...current,
+      scenes: current.scenes.map((sc) =>
         sc.id === campaign.activeSceneId ? { ...sc, ...updatedFields } : sc,
       ),
-    };
+    }));
+  }
 
-    await saveAndEmit(updatedCampaign);
+  function updateSceneTokens(sceneId: string, update: (tokens: Token[]) => Token[]) {
+    return saveAndEmit((current) => ({
+      ...current,
+      scenes: current.scenes.map((scene) =>
+        scene.id === sceneId ? { ...scene, tokens: update(scene.tokens) } : scene,
+      ),
+    }));
   }
 
   async function handlePickMapFile() {
@@ -755,13 +829,9 @@ export function CampaignDashboard({
       return;
     }
 
-    const updatedTokens = activeScene.tokens.filter(
-      (token) => token.id !== tokenId,
+    await updateSceneTokens(activeScene.id, (tokens) =>
+      tokens.filter((token) => token.id !== tokenId),
     );
-
-    await handleUpdateActiveScene({
-      tokens: updatedTokens,
-    });
 
   }
 
@@ -781,22 +851,16 @@ export function CampaignDashboard({
 
     if (!confirmed) return;
 
-    const remainingScenes = campaign.scenes.filter(
-      (s) => s.id !== sceneIdToDelete,
-    );
-
-    const nextActiveId =
-      campaign.activeSceneId === sceneIdToDelete
-        ? remainingScenes[0]?.id
-        : campaign.activeSceneId;
-
-    const updatedCampaign: Campaign = {
-      ...campaign,
-      scenes: remainingScenes,
-      activeSceneId: nextActiveId,
-    };
-
-    await saveAndEmit(updatedCampaign);
+    await saveAndEmit((current) => {
+      const remainingScenes = current.scenes.filter((s) => s.id !== sceneIdToDelete);
+      return {
+        ...current,
+        scenes: remainingScenes,
+        activeSceneId: current.activeSceneId === sceneIdToDelete
+          ? remainingScenes[0]?.id
+          : current.activeSceneId,
+      };
+    });
   }
 
   async function handleAddScene(values: SceneFormValues) {
@@ -822,13 +886,11 @@ export function CampaignDashboard({
       tokens: [],
     };
 
-    const updatedCampaign: Campaign = {
-      ...campaign,
-      scenes: [...campaign.scenes, newScene],
-      activeSceneId: campaign.activeSceneId || newScene.id,
-    };
-
-    await saveAndEmit(updatedCampaign);
+    await saveAndEmit((current) => ({
+      ...current,
+      scenes: [...current.scenes, newScene],
+      activeSceneId: current.activeSceneId || newScene.id,
+    }));
 
     sceneForm.reset();
     setIsAddingScene(false);
@@ -877,21 +939,11 @@ export function CampaignDashboard({
         return;
       }
 
-      const updatedTokens = activeScene.tokens.map((t) =>
-        t.id === token.id
-          ? {
-              ...t,
-              row: target.data.row,
-              col: target.data.col,
-            }
-          : t,
-      );
-
       setDraggingToken(null);
 
-      await handleUpdateActiveScene({
-        tokens: updatedTokens,
-      });
+      await updateSceneTokens(activeScene.id, (tokens) => tokens.map((t) =>
+        t.id === token.id ? { ...t, row: target.data.row, col: target.data.col } : t,
+      ));
 
       return;
     }
@@ -921,9 +973,7 @@ export function CampaignDashboard({
 
     setDraggingToken(null);
 
-    await handleUpdateActiveScene({
-      tokens: [...(activeScene.tokens ?? []), placedToken],
-    });
+    await updateSceneTokens(activeScene.id, (tokens) => [...tokens, placedToken]);
 
   }
 
@@ -943,7 +993,8 @@ export function CampaignDashboard({
             <Button
               leftSection={<ArrowLeft size={18} />}
               size="md"
-              onClick={onBack}
+              disabled={isLeaving}
+              onClick={handleBack}
             >
               Back to Campaigns
             </Button>
@@ -966,8 +1017,8 @@ export function CampaignDashboard({
               component="aside"
               id="campaign-dashboard-sidebar"
               h="100%"
-              w={isSidebarCollapsed ? 0 : 320}
-              miw={isSidebarCollapsed ? 0 : 320}
+              w={isSidebarCollapsed ? 0 : SIDEBAR_WIDTH}
+              miw={isSidebarCollapsed ? 0 : SIDEBAR_WIDTH}
               style={{
                 flexShrink: 0,
                 overflow: "hidden",
@@ -976,7 +1027,7 @@ export function CampaignDashboard({
             >
               <Box
                 h="100%"
-                w={320}
+                w={SIDEBAR_WIDTH}
                 style={{
                   overflow: "hidden",
                 }}
@@ -1042,12 +1093,10 @@ export function CampaignDashboard({
                                       : undefined,
                                 }}
                                 onClick={async () => {
-                                  const updated = {
-                                    ...campaign,
+                                  await saveAndEmit((current) => ({
+                                    ...current,
                                     activeSceneId: scene.id,
-                                  };
-
-                                  await saveAndEmit(updated);
+                                  }));
                                 }}
                               >
                                 <Text
@@ -1181,9 +1230,16 @@ export function CampaignDashboard({
                     <Tabs.Panel value="dice" h="100%">
                       <DiceRoller
                         entities={rollableEntities}
+                        actors={campaignActors}
                         history={campaign.rollHistory ?? []}
                         onRollRecorded={handleDiceRollRecorded}
+                        onActorRoll={handleActorRoll}
                         onClearHistory={handleClearDiceRollHistory}
+                        combatActive={isCombatMode && Boolean(combatSaves.turn)}
+                        combatBusy={combatSaves.busy}
+                        pendingSaves={combatSaves.pendingSaves}
+                        onRequireSaves={combatSaves.requireSaves}
+                        onCancelRequiredSave={combatSaves.cancelSave}
                       />
                     </Tabs.Panel>
 
@@ -1286,6 +1342,7 @@ export function CampaignDashboard({
             >
               {activeScene ? (
                 <MapGrid
+                  key={mapGeneration}
                   mapUrl={activeMapUrl}
                   rows={rows}
                   cols={cols}
@@ -1299,8 +1356,14 @@ export function CampaignDashboard({
                   selectedTokenId={selectedTokenId}
                   onSelectToken={setSelectedTokenId}
                   onMoveToken={handleMoveToken}
-                  onCombatModeChange={setIsCombatMode}
+                  onCombatModeChange={handleCombatModeChange}
                   onUpdateActor={handleUpdateActor}
+                  onAdvanceConditions={handleAdvanceConditions}
+                  onTurnChange={combatSaves.enterTurn}
+                  deathSaveRequired={combatSaves.deathSaveRequired}
+                  pendingSaveCount={combatSaves.pendingSaves.length}
+                  onOpenDice={() => { setIsSidebarCollapsed(false); setActiveTab("dice"); }}
+                  onOverrideSaves={combatSaves.overrideSaves}
                 />
               ) : (
                 <Flex h="100%" w="100%" align="center" justify="center">
@@ -1321,7 +1384,7 @@ export function CampaignDashboard({
               style={{
                 position: "absolute",
                 top: 12,
-                left: isSidebarCollapsed ? 0 : 308,
+                left: isSidebarCollapsed ? 0 : `calc(${SIDEBAR_WIDTH} - 12px)`,
                 zIndex: 20,
                 transition: "left 150ms ease",
               }}
