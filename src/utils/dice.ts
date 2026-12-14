@@ -5,6 +5,13 @@ export const MAX_ROLL_HISTORY = 100;
 export type DiceType = (typeof DICE_TYPES)[number];
 export type DiceRollMode = "normal" | "advantage" | "disadvantage";
 
+export interface BonusDice {
+  dieType: number;
+  count: number;
+  sign: 1 | -1;
+  rolls: number[];
+}
+
 export interface DiceRollResult {
   id: string;
   dieType: number;
@@ -21,6 +28,8 @@ export interface DiceRollResult {
   entityId?: string;
   entityName?: string;
   entityType?: string;
+  label?: string;
+  bonusDice?: BonusDice;
 }
 
 export interface DiceRollOptions {
@@ -28,6 +37,7 @@ export interface DiceRollOptions {
   count: number;
   modifier?: number;
   mode?: DiceRollMode;
+  bonusDice?: Omit<BonusDice, "rolls">;
 }
 
 let rollIdSequence = 0;
@@ -54,6 +64,7 @@ export function rollMultipleDice({
   count,
   modifier = 0,
   mode = "normal",
+  bonusDice,
 }: DiceRollOptions): DiceRollResult {
   if (!Number.isInteger(dieType) || dieType < 2) {
     throw new RangeError("Die type must be an integer greater than 1.");
@@ -63,6 +74,11 @@ export function rollMultipleDice({
   }
   if (!Number.isSafeInteger(modifier)) {
     throw new RangeError("Modifier must be a safe integer.");
+  }
+  if (bonusDice && (!Number.isInteger(bonusDice.dieType) || bonusDice.dieType < 2 ||
+    !Number.isInteger(bonusDice.count) || bonusDice.count < 1 ||
+    bonusDice.count > MAX_DICE_COUNT || ![1, -1].includes(bonusDice.sign))) {
+    throw new RangeError("Bonus dice must have a valid die type, count, and sign.");
   }
   if (mode === "advantage" || mode === "disadvantage") {
     if (dieType !== 20 || count !== 1) {
@@ -85,6 +101,16 @@ export function rollMultipleDice({
   const rawTotal =
     keptRoll ?? rolls.reduce((sum, roll) => sum + roll, 0);
   const naturalD20 = keptRoll ?? (rolls.length === 1 ? rolls[0] : undefined);
+  const rolledBonus = bonusDice && {
+    ...bonusDice,
+    rolls: Array.from({ length: bonusDice.count }, () => rollDice(bonusDice.dieType)),
+  };
+  const total = rawTotal + modifier + (rolledBonus
+    ? rolledBonus.sign * rolledBonus.rolls.reduce((sum, roll) => sum + roll, 0)
+    : 0);
+  if (!Number.isSafeInteger(total)) {
+    throw new RangeError("Roll total must be a safe integer.");
+  }
 
   return {
     id: createRollId(),
@@ -95,9 +121,10 @@ export function rollMultipleDice({
     mode,
     keptRoll,
     rawTotal,
-    total: rawTotal + modifier,
+    total,
     isCritSuccess: dieType === 20 && naturalD20 === 20,
     isCritFailure: dieType === 20 && naturalD20 === 1,
     timestamp: Date.now(),
+    ...(rolledBonus ? { bonusDice: rolledBonus } : {}),
   };
 }
