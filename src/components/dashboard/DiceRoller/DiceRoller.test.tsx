@@ -215,6 +215,25 @@ describe("DiceRoller", () => {
     expect(screen.getByRole("button", { name: "Roll death save" })).toBeDisabled();
   });
 
+  test("only the actor with the unresolved combat death save can roll", async () => {
+    const dying = { ...character, hitPoints: { current: 0, maximum: 10 } };
+    const other = { ...dying, id: "borin", name: "Borin" };
+    const onActorRoll = vi.fn().mockResolvedValue(true);
+    const { rerender } = render(<MantineProvider><DiceRoller actors={[dying, other]}
+      combatActive requiredDeathSaveActorId="aria" onActorRoll={onActorRoll} /></MantineProvider>);
+    await selectValue("Roll type", "Death saving throw");
+    await selectValue("Actor", "Borin (character)");
+    expect(screen.getByRole("button", { name: "Roll death save" })).toBeDisabled();
+    await selectValue("Actor", "Aria (character)");
+    expect(screen.getByRole("button", { name: "Roll death save" })).toBeEnabled();
+    rerender(<MantineProvider><DiceRoller actors={[dying, other]}
+      combatActive onActorRoll={onActorRoll} /></MantineProvider>);
+    expect(screen.getByRole("button", { name: "Roll death save" })).toBeDisabled();
+    rerender(<MantineProvider><DiceRoller actors={[dying, other]}
+      onActorRoll={onActorRoll} /></MantineProvider>);
+    expect(screen.getByRole("button", { name: "Roll death save" })).toBeEnabled();
+  });
+
   test("does not display or keep a failed saving throw", async () => {
     render(<MantineProvider><DiceRoller actors={[character]} onActorRoll={vi.fn().mockResolvedValue(false)} /></MantineProvider>);
     await selectValue("Roll type", "Saving throw");
@@ -250,9 +269,11 @@ describe("DiceRoller", () => {
     random.mockReturnValueOnce(0.35).mockReturnValueOnce(0.5);
     await user.click(screen.getByRole("button", { name: "Roll death save" }));
     expect(await screen.findByText(/death saves 1 successes \/ 0 failures/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Roll death save" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Next turn" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Next turn" }));
     expect(screen.getByRole("button", { name: "Next turn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Roll death save" })).toBeEnabled();
   });
 
   test("a matching manually chosen save clears the requirement and unblocks advancing", async () => {

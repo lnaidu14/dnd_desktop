@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
@@ -74,6 +75,7 @@ interface RenderMapGridOptions {
   additionalTokens?: Token[];
   hoveredActorId?: string | null;
   onExamineActor?: (actorId: string) => void;
+  onMoveToken?: (tokenId: string, row: number, col: number) => Promise<boolean>;
 }
 
 function renderMapGrid(
@@ -104,7 +106,7 @@ function renderMapGrid(
         onExamineActor={onExamineActor}
         selectedTokenId={selectedTokenId}
         onSelectToken={setSelectedTokenId}
-        onMoveToken={vi.fn()}
+        onMoveToken={options.onMoveToken ?? vi.fn().mockResolvedValue(true)}
         onCombatModeChange={vi.fn()}
         onUpdateActor={vi.fn().mockResolvedValue(true)}
         onAdvanceConditions={vi.fn().mockResolvedValue(true)}
@@ -390,5 +392,23 @@ describe("MapGrid actor integration", () => {
     }
 
     expect(await screen.findByText("Distance: 35 ft")).toBeInTheDocument();
+  });
+
+  test("allows another movement after a destination is rejected during saving", async () => {
+    const user = userEvent.setup();
+    const onMoveToken = vi.fn().mockResolvedValue(false);
+    const { container } = renderMapGrid(
+      { ...token, actorId: character.id }, 1, 2, { onMoveToken },
+    );
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByAltText("Aria"));
+    const cells = container.querySelectorAll('[class*="border-white/10"]');
+    fireEvent.mouseEnter(cells[1]);
+    fireEvent.click(cells[1]);
+    await waitFor(() => expect(onMoveToken).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    await user.click(screen.getByAltText("Aria"));
+    fireEvent.mouseEnter(cells[1]);
+    expect(await screen.findByText("Distance: 5 ft")).toBeInTheDocument();
   });
 });

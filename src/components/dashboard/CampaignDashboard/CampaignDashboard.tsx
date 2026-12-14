@@ -56,6 +56,7 @@ import { notifications } from "@mantine/notifications";
 import { DragTokenPreview } from "@/components/campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
+import { dropSceneToken, placeActorToken } from "@/utils/sceneTokens";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
@@ -94,6 +95,7 @@ export function CampaignDashboard({
     "scenes" | "actors" | "dice" | "settings"
   >("scenes");
   const [isCombatMode, setIsCombatMode] = useState(false);
+  const combatModeRef = useRef(false);
   const [mapGeneration, setMapGeneration] = useState(0);
   const saveQueue = useRef(new CampaignSaveQueue(campaign));
   const leaving = useRef(false);
@@ -310,11 +312,10 @@ export function CampaignDashboard({
   }, [activeMapUrl]);
 
   function handleMoveToken(tokenId: string, row: number, col: number) {
-    if (!activeScene) return;
-
-    void updateSceneTokens(activeScene.id, (tokens) =>
-      tokens.map((token) => token.id === tokenId ? { ...token, row, col } : token),
-    );
+    if (!activeScene) return Promise.resolve(false);
+    const token = activeScene.tokens.find((item) => item.id === tokenId);
+    if (!token) return Promise.resolve(false);
+    return updateScene(activeScene.id, (scene) => dropSceneToken(scene, token, row, col, true));
   }
 
   async function handleImportToken(): Promise<Token | null> {
@@ -532,6 +533,7 @@ export function CampaignDashboard({
         onCampaignRestored(restored);
         if (isCombatMode) {
           combatSaves.reset();
+          combatModeRef.current = false;
           setIsCombatMode(false);
           setMapGeneration((generation) => generation + 1);
         }
@@ -561,41 +563,6 @@ export function CampaignDashboard({
     }
   }, [activeTab, campaign.id]);
 
-  function getFirstAvailableCell(scene: Scene) {
-    const gridSize = scene.gridSize > 0 ? scene.gridSize : 50;
-    const cols = Math.ceil((scene.mapWidth ?? 0) / gridSize);
-    const rows = Math.ceil((scene.mapHeight ?? 0) / gridSize);
-    const occupied = new Set(
-      (scene.tokens ?? [])
-        .filter(
-          (token) => token.row !== undefined && token.col !== undefined,
-        )
-        .map((token) => `${token.row},${token.col}`),
-    );
-
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < cols; col += 1) {
-        if (!occupied.has(`${row},${col}`)) return { row, col };
-      }
-    }
-
-    return null;
-  }
-
-  function createActorToken(actor: Actor, row: number, col: number): Token {
-    return {
-      id: crypto.randomUUID(),
-      sourceId: actor.tokenImagePath ?? actor.id,
-      actorId: actor.id,
-      name: actor.name,
-      type: actor.kind === "character" ? "player" : actor.kind,
-      imageUrl: actor.imageUrl,
-      relativePath: actor.tokenImagePath,
-      row,
-      col,
-    };
-  }
-
   async function handleCreateActor(actor: Actor, placeOnScene: boolean) {
     if (isCombatMode) {
       notifications.show({
@@ -606,33 +573,19 @@ export function CampaignDashboard({
       return false;
     }
 
-    let placedToken: Token | undefined;
-
-    if (placeOnScene) {
-      if (!activeScene) return false;
-      const position = getFirstAvailableCell(activeScene);
-      if (!position) {
-        notifications.show({
-          color: "red",
-          title: "Token not placed",
-          message: "The active scene has no available grid cells.",
-        });
-        return false;
-      }
-
-      placedToken = createActorToken(actor, position.row, position.col);
-    }
-
-    const tokenToPlace = placedToken;
-    return saveAndEmit((current) => ({
-      ...current,
-      actors: [...current.actors, actor],
-      scenes: tokenToPlace
-        ? current.scenes.map((scene) => scene.id === activeScene?.id
-            ? { ...scene, tokens: [...scene.tokens, tokenToPlace] }
-            : scene)
-        : current.scenes,
-    }));
+    const sceneId = activeScene?.id;
+    if (placeOnScene && !sceneId) return false;
+    return saveAndEmit((current) => {
+      const scene = current.scenes.find((item) => item.id === sceneId);
+      if (placeOnScene && !scene) throw new Error("The scene no longer exists.");
+      return {
+        ...current,
+        actors: [...current.actors, actor],
+        scenes: placeOnScene && scene
+          ? current.scenes.map((item) => item.id === sceneId ? placeActorToken(item, actor) : item)
+          : current.scenes,
+      };
+    });
   }
 
   async function handleUpdateActor(updatedActor: Actor) {
@@ -646,6 +599,7 @@ export function CampaignDashboard({
   }
 
   function handleCombatModeChange(enabled: boolean) {
+    combatModeRef.current = enabled;
     setIsCombatMode(enabled);
     if (!enabled) combatSaves.reset();
   }
@@ -666,15 +620,29 @@ export function CampaignDashboard({
 
   async function handleActorRoll(actorId: string, result: DiceRollResult, deathSave: boolean, pendingId?: string) {
     const turnKey = combatSaves.currentTurnKey();
-    const saved = await saveAndEmit((current) => {
-      if (pendingId && !combatSaves.hasPendingSave(pendingId, actorId)) {
-        throw new Error("This saving throw is no longer pending.");
-      }
-      return recordActorSavingThrow(current, actorId, result, deathSave);
-    });
-    if (!saved) return false;
-    combatSaves.completeRoll(actorId, deathSave, turnKey, pendingId);
-    return true;
+    const inCombat = combatModeRef.current;
+    if (deathSave && inCombat && !combatSaves.beginDeathSave(actorId, turnKey)) {
+      notifications.show({ color: "red", title: "Death save not recorded",
+        message: "Only the active actor's unresolved death save can be rolled during combat." });
+      return false;
+    }
+    try {
+      const saved = await saveAndEmit((current) => {
+        if (deathSave && (combatModeRef.current !== inCombat ||
+          (inCombat && !combatSaves.canRollDeathSave(actorId, turnKey)))) {
+          throw new Error("The combat death save is no longer required.");
+        }
+        if (pendingId && !combatSaves.hasPendingSave(pendingId, actorId)) {
+          throw new Error("This saving throw is no longer pending.");
+        }
+        return recordActorSavingThrow(current, actorId, result, deathSave);
+      });
+      if (!saved) return false;
+      combatSaves.completeRoll(actorId, deathSave, turnKey, pendingId);
+      return true;
+    } finally {
+      if (deathSave && inCombat) combatSaves.endDeathSave();
+    }
   }
 
   async function handleDeleteActor(actor: Actor) {
@@ -735,22 +703,14 @@ export function CampaignDashboard({
     }
 
     if (!activeScene) return false;
-    if (activeScene.tokens.some((token) => token.actorId === actor.id)) {
-      return false;
-    }
-
-    const position = getFirstAvailableCell(activeScene);
-    if (!position) return false;
-
-    const placedToken = createActorToken(actor, position.row, position.col);
-    return saveAndEmit((current) => ({
-      ...current,
-      scenes: current.scenes.map((scene) =>
-        scene.id === activeScene.id
-          ? { ...scene, tokens: [...(scene.tokens ?? []), placedToken] }
-          : scene,
-      ),
-    }));
+    const sceneId = activeScene.id;
+    return saveAndEmit((current) => {
+      const currentActor = current.actors.find((item) => item.id === actor.id);
+      if (!currentActor) throw new Error("The actor no longer exists.");
+      if (!current.scenes.some((scene) => scene.id === sceneId)) throw new Error("The scene no longer exists.");
+      return { ...current, scenes: current.scenes.map((scene) =>
+        scene.id === sceneId ? placeActorToken(scene, currentActor) : scene) };
+    });
   }
 
   async function handleDiceRollRecorded(result: DiceRollResult) {
@@ -783,12 +743,15 @@ export function CampaignDashboard({
   }
 
   function updateSceneTokens(sceneId: string, update: (tokens: Token[]) => Token[]) {
-    return saveAndEmit((current) => ({
-      ...current,
-      scenes: current.scenes.map((scene) =>
-        scene.id === sceneId ? { ...scene, tokens: update(scene.tokens) } : scene,
-      ),
-    }));
+    return updateScene(sceneId, (scene) => ({ ...scene, tokens: update(scene.tokens) }));
+  }
+
+  function updateScene(sceneId: string, update: (scene: Scene) => Scene) {
+    return saveAndEmit((current) => {
+      if (!current.scenes.some((scene) => scene.id === sceneId)) throw new Error("The scene no longer exists.");
+      return { ...current, scenes: current.scenes.map((scene) =>
+        scene.id === sceneId ? update(scene) : scene) };
+    });
   }
 
   async function handlePickMapFile() {
@@ -916,65 +879,13 @@ export function CampaignDashboard({
 
     const token = source.data as Token;
 
-    const isExistingToken = activeScene.tokens?.some(
+    const isExistingToken = activeScene.tokens.some(
       (t) => t.id === source.data.id,
     );
-
-    if (isExistingToken) {
-      const cellOccupied = activeScene.tokens?.some(
-        (t) =>
-          t.id !== token.id &&
-          t.row === target.data.row &&
-          t.col === target.data.col,
-      );
-
-      if (cellOccupied) {
-        notifications.show({
-          title: "Invalid placement!",
-          message: "Cannot move token to an already occupied cell",
-          color: "red",
-        });
-        setDraggingToken(null);
-
-        return;
-      }
-
-      setDraggingToken(null);
-
-      await updateSceneTokens(activeScene.id, (tokens) => tokens.map((t) =>
-        t.id === token.id ? { ...t, row: target.data.row, col: target.data.col } : t,
-      ));
-
-      return;
-    }
-
-    const cellOccupied = activeScene.tokens?.some(
-      (t) => t.row === target.data.row && t.col === target.data.col,
-    );
-
-    if (cellOccupied) {
-      notifications.show({
-        title: "Invalid placement!",
-        message: "Cannot place a token on an already occupied cell",
-        color: "red",
-      });
-      setDraggingToken(null);
-
-      return;
-    }
-
-    const placedToken = {
-      ...token,
-      id: crypto.randomUUID(),
-      sourceId: token.id,
-      row: target.data.row,
-      col: target.data.col,
-    };
-
+    const row: number = target.data.row;
+    const col: number = target.data.col;
     setDraggingToken(null);
-
-    await updateSceneTokens(activeScene.id, (tokens) => [...tokens, placedToken]);
-
+    await updateScene(activeScene.id, (scene) => dropSceneToken(scene, token, row, col, isExistingToken));
   }
 
   return (
@@ -1235,10 +1146,11 @@ export function CampaignDashboard({
                         onRollRecorded={handleDiceRollRecorded}
                         onActorRoll={handleActorRoll}
                         onClearHistory={handleClearDiceRollHistory}
-                        combatActive={isCombatMode && Boolean(combatSaves.turn)}
+                        combatActive={isCombatMode}
                         combatBusy={combatSaves.busy}
+                        requiredDeathSaveActorId={combatSaves.deathSaveRequired ? combatSaves.turn?.actorId : undefined}
                         pendingSaves={combatSaves.pendingSaves}
-                        onRequireSaves={combatSaves.requireSaves}
+                        onRequireSaves={combatSaves.turn ? combatSaves.requireSaves : undefined}
                         onCancelRequiredSave={combatSaves.cancelSave}
                       />
                     </Tabs.Panel>

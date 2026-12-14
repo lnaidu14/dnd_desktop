@@ -147,8 +147,8 @@ export function applyDamage(
 
   const current = Math.max(0, actor.hitPoints.current - remainingDamage);
   let deathSaves = actor.deathSaves;
-  if (remainingDamage > 0 && getDeathStatus(actor) !== "dead") {
-    if (remainingDamage - actor.hitPoints.current >= actor.hitPoints.maximum) {
+  if (damage > 0 && getDeathStatus(actor) !== "dead") {
+    if (remainingDamage > 0 && remainingDamage - actor.hitPoints.current >= actor.hitPoints.maximum) {
       deathSaves = { successes: 0, failures: 3, status: "dead" };
     } else if (actor.hitPoints.current > 0 && current === 0) {
       deathSaves = initialDeathSaves(actor);

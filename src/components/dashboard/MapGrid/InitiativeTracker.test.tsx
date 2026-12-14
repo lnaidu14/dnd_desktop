@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -82,6 +82,47 @@ function renderTracker(
 }
 
 describe("InitiativeTracker", () => {
+  test("disables reordering while advancing and keeps the next turn consistent", async () => {
+    const user = userEvent.setup();
+    let finish!: (saved: boolean) => void;
+    const onAdvance = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    renderTracker([
+      createCombatant(createCharacter("aria", "Aria", 0), "aria"),
+      createCombatant(createCharacter("borin", "Borin", 0), "borin"),
+    ], vi.fn().mockResolvedValue(true), onAdvance);
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    expect(screen.getByRole("button", { name: "Move Aria later in initiative" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Borin earlier in initiative" })).toBeDisabled();
+    await act(async () => { finish(true); });
+    expect(screen.getByTestId("initiative-card-borin")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Move Aria later in initiative" })).toBeEnabled();
+  });
+
+  test.each(["ended", "unmounted"])("does not emit turn callbacks after its encounter is %s", async (ending) => {
+    const user = userEvent.setup();
+    let finish!: (saved: boolean) => void;
+    const onTurnChange = vi.fn();
+    const onActiveTokenChange = vi.fn();
+    let valid = true;
+    const rendered = render(<MantineProvider><InitiativeTracker
+      combatants={[createCombatant(createCharacter("aria", "Aria", 0), "aria")]}
+      hoveredActorId={null} onHoverActor={vi.fn()} onActiveTokenChange={onActiveTokenChange}
+      onUpdateActor={vi.fn().mockResolvedValue(true)}
+      onAdvanceConditions={() => new Promise<boolean>((resolve) => { finish = resolve; })}
+      onTurnChange={onTurnChange} onEndCombat={vi.fn()} isEncounterCurrent={() => valid}
+    /></MantineProvider>);
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByRole("button", { name: "Next turn" }));
+    if (ending === "ended") valid = false;
+    else rendered.unmount();
+    await act(async () => { finish(true); });
+    expect(onTurnChange).toHaveBeenCalledTimes(1);
+    expect(onActiveTokenChange).toHaveBeenCalledTimes(1);
+    if (ending === "ended") rendered.unmount();
+  });
+
   test("opens combat actions and applies damage, healing, temp HP, and statuses", async () => {
     const user = userEvent.setup();
     const aria = createCharacter("actor-aria", "Aria", 3);

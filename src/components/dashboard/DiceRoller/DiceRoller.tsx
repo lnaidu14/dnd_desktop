@@ -41,6 +41,7 @@ interface DiceRollerProps {
   onClearHistory?: () => void;
   combatActive?: boolean;
   combatBusy?: boolean;
+  requiredDeathSaveActorId?: string;
   pendingSaves?: PendingSavingThrow[];
   onRequireSaves?: (actorIds: string[], ability: AbilityScoreName, dc?: number) => void;
   onCancelRequiredSave?: (id: string) => void;
@@ -64,6 +65,7 @@ export default function DiceRoller({
   onClearHistory,
   combatActive = false,
   combatBusy = false,
+  requiredDeathSaveActorId,
   pendingSaves = [],
   onRequireSaves,
   onCancelRequiredSave,
@@ -142,7 +144,8 @@ export default function DiceRoller({
     : Boolean(selectedActor && onActorRoll &&
         modifier !== "" && isModifierValid && validBonus && safeTotal &&
         (isDeathSave
-          ? isEssential(selectedActor) && getDeathStatus(selectedActor) === "dying"
+          ? isEssential(selectedActor) && getDeathStatus(selectedActor) === "dying" &&
+            (!combatActive || requiredDeathSaveActorId === selectedActor.id)
           : validDc)));
   const canClearHistory = history === undefined || onClearHistory !== undefined;
 
@@ -356,6 +359,13 @@ export default function DiceRoller({
               }))}
             />
           )}
+
+          {isDeathSave && combatActive && selectedActor &&
+            requiredDeathSaveActorId !== selectedActor.id && (
+              <Text size="sm" c="dimmed">
+                During combat, death saves can only be rolled for the active actor's unresolved turn requirement.
+              </Text>
+            )}
 
           {purpose === "saving" && (
             <>

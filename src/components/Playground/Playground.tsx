@@ -1,5 +1,5 @@
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Actor, Character } from "@/types/campaigns";
 import type { DiceRollResult } from "@/utils/dice";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
@@ -39,6 +39,9 @@ export default function Playground() {
   const [actor, setActor] = useState<Actor>(demoActor);
   const [history, setHistory] = useState<DiceRollResult[]>([]);
   const [showCombatDemo, setShowCombatDemo] = useState(false);
+  const encounterGeneration = useRef(0);
+  const currentEncounter = encounterGeneration.current;
+  const combatActiveRef = useRef(false);
   const combatSaves = useCombatSaveRequirements([actor]);
 
   function recordRoll(result: DiceRollResult) {
@@ -56,13 +59,23 @@ export default function Playground() {
       throw new Error("This saving throw is no longer pending.");
     }
     const turnKey = combatSaves.currentTurnKey();
-    if (deathSave) setActor(applyDeathSave(actor, result.rawTotal, result.total));
-    recordRoll(result);
-    combatSaves.completeRoll(actorId, deathSave, turnKey, pendingId);
-    return true;
+    const inCombat = combatActiveRef.current;
+    if (deathSave && inCombat && !combatSaves.beginDeathSave(actorId, turnKey)) {
+      throw new Error("Only the active actor's unresolved death save can be rolled during combat.");
+    }
+    try {
+      if (deathSave) setActor(applyDeathSave(actor, result.rawTotal, result.total));
+      recordRoll(result);
+      combatSaves.completeRoll(actorId, deathSave, turnKey, pendingId);
+      return true;
+    } finally {
+      if (deathSave && inCombat) combatSaves.endDeathSave();
+    }
   }
 
   function endCombatDemo() {
+    encounterGeneration.current += 1;
+    combatActiveRef.current = false;
     combatSaves.reset();
     setShowCombatDemo(false);
   }
@@ -80,7 +93,7 @@ export default function Playground() {
           death saves {getDeathSaves(actor).successes} successes / {getDeathSaves(actor).failures} failures.
         </p>
         <button type="button" onClick={() => setActor(demoActor)}>Reset demo actor</button>
-        <button type="button" onClick={() => setShowCombatDemo(true)} disabled={showCombatDemo}>
+        <button type="button" onClick={() => { combatActiveRef.current = true; setShowCombatDemo(true); }} disabled={showCombatDemo}>
           Start combat demo
         </button>
         {showCombatDemo && (
@@ -103,6 +116,7 @@ export default function Playground() {
                 onOpenDice={() => document.getElementById("playground-dice")?.scrollIntoView()}
                 onOverrideSaves={combatSaves.overrideSaves}
                 onEndCombat={endCombatDemo}
+                isEncounterCurrent={() => encounterGeneration.current === currentEncounter}
               />
             </div>
             <button type="button" onClick={endCombatDemo}>End combat demo</button>
@@ -116,10 +130,11 @@ export default function Playground() {
             onRollRecorded={recordRoll}
             onActorRoll={recordActorRoll}
             onClearHistory={() => setHistory([])}
-            combatActive={Boolean(combatSaves.turn)}
+            combatActive={showCombatDemo}
             combatBusy={combatSaves.busy}
+            requiredDeathSaveActorId={combatSaves.deathSaveRequired ? combatSaves.turn?.actorId : undefined}
             pendingSaves={combatSaves.pendingSaves}
-            onRequireSaves={combatSaves.requireSaves}
+            onRequireSaves={combatSaves.turn ? combatSaves.requireSaves : undefined}
             onCancelRequiredSave={combatSaves.cancelSave}
           />
         </div>

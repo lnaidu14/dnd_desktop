@@ -18,7 +18,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { notifications } from "@mantine/notifications";
 import type { Actor, Token } from "@/types/campaigns";
 import { rollDice } from "@/utils/dice";
@@ -60,6 +60,7 @@ interface InitiativeTrackerProps {
   pendingSaveCount?: number;
   onOpenDice?: () => void;
   onOverrideSaves?: () => void;
+  isEncounterCurrent?: () => boolean;
 }
 
 export function InitiativeTracker({
@@ -75,6 +76,7 @@ export function InitiativeTracker({
   pendingSaveCount = 0,
   onOpenDice,
   onOverrideSaves,
+  isEncounterCurrent,
 }: InitiativeTrackerProps) {
   const [isSetupOpen, setIsSetupOpen] = useState(true);
   const [selectedTokenIds, setSelectedTokenIds] = useState(
@@ -92,6 +94,12 @@ export function InitiativeTracker({
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [updating, setUpdating] = useState(false);
   const updatingRef = useRef(false);
+  const advancingRef = useRef(false);
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [temporaryHitPoints, setTemporaryHitPointsInput] = useState<
     number | string
   >(0);
@@ -150,6 +158,7 @@ export function InitiativeTracker({
   }
 
   function moveEntry(tokenId: string, direction: -1 | 1) {
+    if (advancingRef.current) return;
     const currentIndex = entries.findIndex((entry) => entry.tokenId === tokenId);
     const targetIndex = currentIndex + direction;
     if (currentIndex < 0 || targetIndex < 0 || targetIndex >= entries.length) {
@@ -254,7 +263,7 @@ export function InitiativeTracker({
   }
 
   async function moveToNextTurn() {
-    if (advancing || savesRequired) return;
+    if (advancingRef.current || savesRequired) return;
     const nextIndex =
       currentTurnIndex === entries.length - 1 ? 0 : currentTurnIndex + 1;
     const nextEntry = entries[nextIndex];
@@ -263,14 +272,16 @@ export function InitiativeTracker({
     const roundActorIds = currentTurnIndex === entries.length - 1
       ? [...new Set(entries.map((entry) => entry.actorId))]
       : [];
+    advancingRef.current = true;
     setAdvancing(true);
     let saved: boolean;
     try {
       saved = await onAdvanceConditions(endingEntry.actorId, roundActorIds);
     } finally {
-      setAdvancing(false);
+      advancingRef.current = false;
+      if (mountedRef.current) setAdvancing(false);
     }
-    if (!saved) return;
+    if (!saved || !mountedRef.current || (isEncounterCurrent && !isEncounterCurrent())) return;
     onActiveTokenChange(nextEntry?.tokenId ?? null);
     if (nextEntry) onTurnChange?.(nextEntry.actorId, nextEntry.tokenId,
       currentTurnIndex === entries.length - 1 ? round + 1 : round);
@@ -285,6 +296,7 @@ export function InitiativeTracker({
   }
 
   function moveToPreviousTurn() {
+    if (advancingRef.current) return;
     if (currentTurnIndex === 0) {
       if (round === 1) return;
       onActiveTokenChange(entries[entries.length - 1]?.tokenId ?? null);
@@ -741,7 +753,7 @@ export function InitiativeTracker({
                             variant="subtle"
                             color="gray"
                             size="xs"
-                            disabled={index === 0}
+                            disabled={advancing || index === 0}
                             onClick={() => moveEntry(entry.tokenId, -1)}
                           >
                             <ChevronLeft size={14} />
@@ -753,7 +765,7 @@ export function InitiativeTracker({
                             variant="subtle"
                             color="gray"
                             size="xs"
-                            disabled={index === entries.length - 1}
+                            disabled={advancing || index === entries.length - 1}
                             onClick={() => moveEntry(entry.tokenId, 1)}
                           >
                             <ChevronRight size={14} />

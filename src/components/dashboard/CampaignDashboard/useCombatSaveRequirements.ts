@@ -18,6 +18,7 @@ export function useCombatSaveRequirements(actors: Actor[], getLatestActors = () 
   const pendingRef = useRef<PendingSavingThrow[]>([]);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const deathRollInFlight = useRef(false);
 
   function updateTurn(value: CombatTurnRequirement | null) {
     turnRef.current = value;
@@ -71,6 +72,22 @@ export function useCombatSaveRequirements(actors: Actor[], getLatestActors = () 
     return pendingRef.current.some((save) => save.id === id && save.actorId === actorId);
   }
 
+  function canRollDeathSave(actorId: string, turnKey?: string) {
+    const current = turnRef.current;
+    return Boolean(current && current.key === turnKey && current.actorId === actorId &&
+      current.required && !current.resolved);
+  }
+
+  function beginDeathSave(actorId: string, turnKey?: string) {
+    if (deathRollInFlight.current || !canRollDeathSave(actorId, turnKey)) return false;
+    deathRollInFlight.current = true;
+    return true;
+  }
+
+  function endDeathSave() {
+    deathRollInFlight.current = false;
+  }
+
   function completeRoll(actorId: string, deathSave: boolean, turnKey?: string, pendingId?: string) {
     if (pendingId) updatePending(pendingRef.current.filter((save) => save.id !== pendingId));
     const current = turnRef.current;
@@ -103,7 +120,8 @@ export function useCombatSaveRequirements(actors: Actor[], getLatestActors = () 
 
   return {
     turn, pendingSaves, busy, deathSaveRequired, enterTurn, reset, requireSaves,
-    cancelSave, overrideSaves, hasPendingSave, completeRoll, beginAdvance, endAdvance,
+    cancelSave, overrideSaves, hasPendingSave, canRollDeathSave, beginDeathSave, endDeathSave,
+    completeRoll, beginAdvance, endAdvance,
     canAdvance,
     currentTurnKey: () => turnRef.current?.key,
   };

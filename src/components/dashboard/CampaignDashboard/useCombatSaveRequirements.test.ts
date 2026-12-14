@@ -75,4 +75,21 @@ describe("combat save requirements", () => {
     act(() => result.current.completeRoll(other.id, true, oldTurn));
     expect(result.current.deathSaveRequired).toBe(true);
   });
+
+  test("reserves only an active unresolved death save and rejects duplicates and stale turns", () => {
+    const { result } = renderHook(() => useCombatSaveRequirements([actor, other]));
+    act(() => result.current.enterTurn(actor.id, "token-aria", 1));
+    const key = result.current.currentTurnKey();
+    expect(result.current.beginDeathSave(other.id, key)).toBe(false);
+    expect(result.current.beginDeathSave(actor.id, key)).toBe(true);
+    expect(result.current.beginDeathSave(actor.id, key)).toBe(false);
+    act(() => result.current.completeRoll(actor.id, true, key));
+    result.current.endDeathSave();
+    expect(result.current.beginDeathSave(actor.id, key)).toBe(false);
+    act(() => result.current.reset());
+    act(() => result.current.enterTurn(actor.id, "token-aria", 1));
+    expect(result.current.canRollDeathSave(actor.id, key)).toBe(false);
+    expect(result.current.beginDeathSave(actor.id, result.current.currentTurnKey())).toBe(true);
+    result.current.endDeathSave();
+  });
 });

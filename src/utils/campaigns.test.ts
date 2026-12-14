@@ -132,11 +132,22 @@ describe("saving throws and death", () => {
     expect(applyDeathSave(dying, 20).hitPoints.current).toBe(1);
     expect(getDeathStatus(applyDeathSave(applyDeathSave(dying, 1), 2))).toBe("dead");
     const protectedActor = { ...dying, hitPoints: { ...dying.hitPoints, temporary: 3 } };
-    expect(getDeathSaves(applyDamage(protectedActor, 3)).failures).toBe(0);
+    expect(getDeathSaves(applyDamage(protectedActor, 3)).failures).toBe(1);
     expect(getDeathSaves(applyDamage(protectedActor, 4, true)).failures).toBe(2);
     expect(getDeathStatus(applyDamage(actor, 16))).toBe("dead");
     expect(() => applyHealing(applyDamage(actor, 16), 1)).toThrow(/revived/);
     expect(() => applyDeathSave(dying, 21)).toThrow();
+  });
+
+  test("damage absorbed by temporary HP at zero destabilizes and can be critical, but is not massive damage", () => {
+    const actor = applyDamage({ ...makeCampaignWithActor().actors[0], essential: true }, 8);
+    const stable = stabilizeActor(actor);
+    const protectedActor = { ...stable, hitPoints: { ...stable.hitPoints, temporary: 20 } };
+    expect(getDeathSaves(applyDamage(protectedActor, 0))).toEqual(getDeathSaves(stable));
+    expect(getDeathSaves(applyDamage(protectedActor, 10, true))).toEqual({
+      successes: 0, failures: 2, status: "dying",
+    });
+    expect(getDeathStatus(applyDamage(protectedActor, 20))).toBe("dying");
   });
 
   test("uses modified death-save totals but natural 1 and 20 retain their special effects", () => {
