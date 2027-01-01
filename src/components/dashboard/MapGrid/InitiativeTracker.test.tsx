@@ -82,6 +82,32 @@ function renderTracker(
 }
 
 describe("InitiativeTracker", () => {
+  test("applies condition disadvantage to initiative and shows its source", async () => {
+    const user = userEvent.setup();
+    const aria = createCharacter("actor-aria", "Aria", 0);
+    aria.conditions = [{ id: "poison", name: "Poisoned", preset: "Poisoned" }];
+    renderTracker([createCombatant(aria, "token-aria")]);
+    vi.spyOn(Math, "random").mockReturnValueOnce(0.9).mockReturnValueOnce(0.1);
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    await user.hover(screen.getByTestId("initiative-card-token-aria"));
+    expect(await screen.findByText("D20 roll: 3")).toBeInTheDocument();
+    expect(screen.getByText("disadvantage: 19 / 3")).toBeInTheDocument();
+    expect(screen.getByText("Conditions: Poisoned: disadvantage")).toBeInTheDocument();
+  });
+
+  test("allows the DM to ignore condition rules when rolling initiative", async () => {
+    const user = userEvent.setup();
+    const aria = createCharacter("actor-aria", "Aria", 0);
+    aria.conditions = [{ id: "poison", name: "Poisoned", preset: "Poisoned" }];
+    renderTracker([createCombatant(aria, "token-aria")]);
+    await user.click(screen.getByRole("checkbox", { name: "Ignore condition rules for Aria's initiative" }));
+    vi.spyOn(Math, "random").mockReturnValueOnce(0.9).mockReturnValueOnce(0.1);
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    await user.hover(screen.getByTestId("initiative-card-token-aria"));
+    expect(await screen.findByText("D20 roll: 19")).toBeInTheDocument();
+    expect(screen.queryByText("Conditions: Poisoned: disadvantage")).not.toBeInTheDocument();
+  });
+
   test("disables reordering while advancing and keeps the next turn consistent", async () => {
     const user = userEvent.setup();
     let finish!: (saved: boolean) => void;

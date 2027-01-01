@@ -11,25 +11,24 @@ import {
   Modal,
   NumberInput,
   ScrollArea,
-  Select,
   Stack,
   Text,
-  TextInput,
   Tooltip,
 } from "@mantine/core";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { notifications } from "@mantine/notifications";
 import type { Actor, Token } from "@/types/campaigns";
-import { rollDice } from "@/utils/dice";
+import { rollMultipleDice } from "@/utils/dice";
+import type { DiceRollMode } from "@/utils/dice";
+import { conditionRollEffects, presetRollRules } from "@/utils/conditions";
 import {
-  addActorCondition,
   applyDamage,
   applyHealing,
   getDeathStatus,
-  removeActorCondition,
   setTemporaryHitPoints as setActorTemporaryHitPoints,
 } from "@/utils/campaigns";
+import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
 
 export interface InitiativeCombatant {
   actor: Actor;
@@ -45,6 +44,9 @@ interface InitiativeEntry {
   roll: number;
   bonus: number;
   tokenId: string;
+  mode: DiceRollMode;
+  rolls: number[];
+  conditionReasons: string[];
 }
 
 interface InitiativeTrackerProps {
@@ -83,6 +85,8 @@ export function InitiativeTracker({
     combatants.map(({ token }) => token.id),
   );
   const [entries, setEntries] = useState<InitiativeEntry[]>([]);
+  const [initiativeOverrides, setInitiativeOverrides] = useState<string[]>([]);
+  const [visibleSources, setVisibleSources] = useState<string[]>([]);
   const [currentTurnIndex, setCurrentTurnIndex] = useState(0);
   const [round, setRound] = useState(1);
   const [selectedEntry, setSelectedEntry] = useState<InitiativeEntry | null>(
@@ -103,12 +107,6 @@ export function InitiativeTracker({
   const [temporaryHitPoints, setTemporaryHitPointsInput] = useState<
     number | string
   >(0);
-  const [statusName, setStatusName] = useState("");
-  const [statusDescription, setStatusDescription] = useState("");
-  const [statusDurationType, setStatusDurationType] = useState<
-    "turns" | "rounds" | "indefinite"
-  >("turns");
-  const [statusDuration, setStatusDuration] = useState<number | string>(1);
 
   const selectedCombatants = combatants.filter(({ token }) =>
     selectedTokenIds.includes(token.id),
@@ -127,17 +125,29 @@ export function InitiativeTracker({
 
   function startCombat() {
     const rolledEntries = selectedCombatants
-      .map(({ actor, token }, originalIndex) => ({
-        actorId: actor.id,
-        hitPoints: actor.hitPoints.current,
-        roll: rollDice(20),
-        bonus: actor.initiativeBonus,
-        initiative: 0,
-        name: actor.name,
-        originalIndex,
-        portrait: token.imageUrl ?? actor.imageUrl,
-        tokenId: token.id,
-      }))
+      .map(({ actor, token }, originalIndex) => {
+        const conditionEffects = conditionRollEffects(
+          initiativeOverrides.includes(token.id) ? [] : actor.conditions, [],
+          { kind: "abilityCheck", ability: "dexterity", sourceVisible: visibleSources.includes(token.id) },
+          "normal",
+        );
+        const result = rollMultipleDice({ dieType: 20, count: 1, mode: conditionEffects.mode });
+        return {
+          actorId: actor.id,
+          hitPoints: actor.hitPoints.current,
+          roll: result.rawTotal,
+          rolls: result.rolls,
+          mode: result.mode,
+          conditionReasons: conditionEffects.matches.filter((item) => item.effect !== "fail")
+            .map((item) => `${item.name}: ${item.effect}`),
+          bonus: actor.initiativeBonus,
+          initiative: 0,
+          name: actor.name,
+          originalIndex,
+          portrait: token.imageUrl ?? actor.imageUrl,
+          tokenId: token.id,
+        };
+      })
       .map((entry) => ({
         ...entry,
         initiative: entry.roll + entry.bonus,
@@ -220,46 +230,6 @@ export function InitiativeTracker({
     if (!actor || !Number.isInteger(amount) || amount < 0) return;
 
     await updateSelectedActor(setActorTemporaryHitPoints(actor, amount));
-  }
-
-  async function addStatusEffect() {
-    if (!selectedEntry) return;
-    const actor = actorById.get(selectedEntry.actorId);
-    const name = statusName.trim();
-    if (!actor || !name) return;
-
-    const duration = Number(statusDuration);
-    const hasDuration =
-      statusDurationType !== "indefinite" &&
-      Number.isInteger(duration) &&
-      duration >= 1;
-    if (statusDurationType !== "indefinite" && !hasDuration) return;
-
-    const updated = addActorCondition(actor, {
-      name,
-      description: statusDescription.trim() || undefined,
-      sourceActorId: undefined,
-      startedAt: new Date().toISOString(),
-      durationType: statusDurationType,
-      remainingDuration:
-        statusDurationType === "indefinite" ? undefined : duration,
-      durationRounds:
-        statusDurationType === "rounds" ? duration : undefined,
-    });
-
-    if (!await updateSelectedActor(updated)) return;
-    setStatusName("");
-    setStatusDescription("");
-    setStatusDurationType("turns");
-    setStatusDuration(1);
-  }
-
-  async function removeStatusEffect(conditionId: string) {
-    if (!selectedEntry) return;
-    const actor = actorById.get(selectedEntry.actorId);
-    if (!actor) return;
-
-    await updateSelectedActor(removeActorCondition(actor, conditionId));
   }
 
   async function moveToNextTurn() {
@@ -354,7 +324,15 @@ export function InitiativeTracker({
           {combatants.length > 0 ? (
             <ScrollArea.Autosize mah={320} type="auto">
               <Stack gap="xs" pr="sm">
-                {combatants.map(({ actor, token }) => (
+                <Text size="xs" c="dimmed">Automatic-failure check rules do not determine initiative order.</Text>
+                {combatants.map(({ actor, token }) => {
+                  const hasRollRules = actor.conditions.some((condition) =>
+                    (condition.rollRules ?? (condition.preset ? presetRollRules(condition.preset, condition.exhaustionLevel) : []))
+                      .some((rule) => rule.target === "abilityCheck" && (rule.ability === "all" || rule.ability === "dexterity")));
+                  const hasVisibleRule = actor.conditions.some((condition) =>
+                    (condition.rollRules ?? (condition.preset ? presetRollRules(condition.preset, condition.exhaustionLevel) : []))
+                      .some((rule) => rule.target === "abilityCheck" && rule.when === "sourceVisible"));
+                  return <Stack key={token.id} gap={2}>
                   <Checkbox
                     key={token.id}
                     aria-label={actor.name}
@@ -383,7 +361,25 @@ export function InitiativeTracker({
                       </Group>
                     }
                   />
-                ))}
+                  {hasRollRules && <Checkbox
+                    label={`Ignore condition rules for ${actor.name}'s initiative`}
+                    checked={initiativeOverrides.includes(token.id)}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setInitiativeOverrides((current) => checked
+                        ? [...current, token.id] : current.filter((id) => id !== token.id));
+                    }}
+                  />}
+                  {hasVisibleRule && <Checkbox label={`Effect source visible to ${actor.name}`}
+                    checked={visibleSources.includes(token.id)}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setVisibleSources((current) => checked
+                        ? [...current, token.id] : current.filter((id) => id !== token.id));
+                    }}
+                  />}
+                  </Stack>;
+                })}
               </Stack>
             </ScrollArea.Autosize>
           ) : (
@@ -492,108 +488,7 @@ export function InitiativeTracker({
 
                 <Divider />
 
-                <Text fw={700}>Status effects</Text>
-                {actor.conditions.length > 0 ? (
-                  <Stack gap="xs">
-                    {actor.conditions.map((condition) => (
-                      <Group
-                        key={condition.id}
-                        justify="space-between"
-                        align="flex-start"
-                        wrap="nowrap"
-                      >
-                        <Box>
-                          <Text size="sm" fw={600}>
-                            {condition.name}
-                          </Text>
-                          {condition.description && (
-                            <Text size="xs" c="dimmed">
-                              {condition.description}
-                            </Text>
-                          )}
-                          {condition.durationType !== "indefinite" &&
-                            typeof condition.remainingDuration === "number" && (
-                              <Text size="xs" c="dimmed">
-                                {condition.remainingDuration}{" "}
-                                {condition.durationType === "turns"
-                                  ? "turn(s) remaining"
-                                  : "round(s) remaining"}
-                              </Text>
-                            )}
-                        </Box>
-                        <Button
-                          size="xs"
-                          variant="subtle"
-                          color="red"
-                          disabled={updating}
-                          onClick={() =>
-                            void removeStatusEffect(condition.id)
-                          }
-                        >
-                          Remove
-                        </Button>
-                      </Group>
-                    ))}
-                  </Stack>
-                ) : (
-                  <Text size="sm" c="dimmed">
-                    No status effects.
-                  </Text>
-                )}
-
-                <TextInput
-                  label="Status name"
-                  placeholder="Haste, Poisoned..."
-                  value={statusName}
-                  onChange={(event) =>
-                    setStatusName(event.currentTarget.value)
-                  }
-                />
-                <TextInput
-                  label="Description"
-                  placeholder="Optional details"
-                  value={statusDescription}
-                  onChange={(event) =>
-                    setStatusDescription(event.currentTarget.value)
-                  }
-                />
-                <Select
-                  label="Duration"
-                  data={[
-                    { value: "turns", label: "Turns" },
-                    { value: "rounds", label: "Rounds" },
-                    { value: "indefinite", label: "Indefinite" },
-                  ]}
-                  value={statusDurationType}
-                  onChange={(value) => {
-                    if (
-                      value === "turns" ||
-                      value === "rounds" ||
-                      value === "indefinite"
-                    ) {
-                      setStatusDurationType(value);
-                    }
-                  }}
-                />
-                {statusDurationType !== "indefinite" && (
-                  <NumberInput
-                    label={
-                      statusDurationType === "turns"
-                        ? "Remaining turns"
-                        : "Remaining rounds"
-                    }
-                    min={1}
-                    allowDecimal={false}
-                    value={statusDuration}
-                    onChange={setStatusDuration}
-                  />
-                )}
-                <Button
-                  onClick={() => void addStatusEffect()}
-                  disabled={updating || !statusName.trim()}
-                >
-                  Add status effect
-                </Button>
+                <ConditionManager key={actor.id} actor={actor} onUpdateActor={updateSelectedActor} initiallyOpen />
               </Stack>
             );
           })()}
@@ -665,6 +560,8 @@ export function InitiativeTracker({
                     label={
                       <Stack gap={2}>
                         <Text size="xs">D20 roll: {entry.roll}</Text>
+                        {entry.mode !== "normal" && <Text size="xs">{entry.mode}: {entry.rolls.join(" / ")}</Text>}
+                        {entry.conditionReasons.length > 0 && <Text size="xs">Conditions: {entry.conditionReasons.join(", ")}</Text>}
                         <Text size="xs">
                           Initiative bonus: {entry.bonus >= 0 ? "+" : ""}
                           {entry.bonus}

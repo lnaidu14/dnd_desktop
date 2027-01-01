@@ -98,7 +98,11 @@ describe("DiceRoller", () => {
     await selectValue("Roll type", "Saving throw");
     expect(screen.getByRole("button", { name: "Roll saving throw" })).toBeDisabled();
     await selectValue("Actor", "Aria (character)");
+    expect(screen.getByText("Strength modifier: -1")).toBeInTheDocument();
+    expect(screen.queryByText("Proficiency bonus: +2")).not.toBeInTheDocument();
     await selectValue("Ability", "Dexterity");
+    expect(screen.getByText("Dexterity modifier: +3")).toBeInTheDocument();
+    expect(screen.getByText("Proficiency bonus: +2")).toBeInTheDocument();
     const extra = screen.getByRole("textbox", { name: "Additional modifier" });
     await userEvent.clear(extra);
     await userEvent.type(extra, "2");
@@ -112,6 +116,88 @@ describe("DiceRoller", () => {
       label: "Dexterity saving throw vs DC 17", entityId: "aria",
     }), false);
     expect(onRollRecorded).not.toHaveBeenCalled();
+  });
+
+  test("combines custom condition rules and permits an explicit DM override", async () => {
+    const actor = { ...character, conditions: [
+      { id: "one", name: "Restrained", saveRules: [{ target: "dexterity" as const, effect: "disadvantage" as const }] },
+      { id: "two", name: "Protection", saveRules: [{ target: "all" as const, effect: "advantage" as const }] },
+    ] };
+    const onActorRoll = vi.fn().mockResolvedValue(true);
+    render(<MantineProvider><DiceRoller actors={[actor]} onActorRoll={onActorRoll} /></MantineProvider>);
+    await selectValue("Roll type", "Saving throw");
+    await selectValue("Actor", "Aria (character)");
+    await selectValue("Ability", "Dexterity");
+    expect(screen.getByText("Effective mode: normal")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Roll saving throw" }));
+    expect(onActorRoll).toHaveBeenLastCalledWith("aria", expect.objectContaining({
+      mode: "normal", conditionReasons: ["Restrained: disadvantage", "Protection: advantage"],
+    }), false);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Ignore condition rules (DM override)" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Disadvantage" }));
+    await userEvent.click(screen.getByRole("button", { name: "Roll saving throw" }));
+    expect(onActorRoll).toHaveBeenLastCalledWith("aria", expect.objectContaining({ mode: "disadvantage" }), false);
+    expect(onActorRoll.mock.calls[1][1].conditionReasons).toBeUndefined();
+  });
+
+  test("records automatic failures even when a high total beats the DC", async () => {
+    const actor = { ...character, conditions: [
+      { id: "stunned", name: "Stunned", saveRules: [{ target: "strength" as const, effect: "fail" as const }] },
+    ] };
+    const onActorRoll = vi.fn().mockResolvedValue(true);
+    render(<MantineProvider><DiceRoller actors={[actor]} onActorRoll={onActorRoll} /></MantineProvider>);
+    await selectValue("Roll type", "Saving throw");
+    await selectValue("Actor", "Aria (character)");
+    await userEvent.type(screen.getByRole("textbox", { name: "DC (optional)" }), "1");
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    await userEvent.click(screen.getByRole("button", { name: "Roll saving throw" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Automatic failure");
+    expect(onActorRoll).toHaveBeenCalledWith("aria", expect.objectContaining({
+      rawTotal: 20, automaticFailure: true, conditionReasons: ["Stunned: fail"],
+    }), false);
+    expect(screen.queryByText("Natural 20")).not.toBeInTheDocument();
+  });
+
+  test("a sight-dependent ability check fails for a blinded actor, but unrelated checks do not", async () => {
+    const actor = { ...character, conditions: [{ id: "blind", name: "Blinded", preset: "Blinded" }] };
+    const onActorRoll = vi.fn().mockResolvedValue(true);
+    render(<MantineProvider><DiceRoller actors={[actor]} onActorRoll={onActorRoll} /></MantineProvider>);
+    await selectValue("Roll type", "Ability check");
+    await selectValue("Actor", "Aria (character)");
+    expect(screen.queryByText(/automatic failure/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "This check requires sight" }));
+    expect(screen.getByText(/Effective mode: normal; automatic failure/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Roll ability check" }));
+    expect(onActorRoll).toHaveBeenCalledWith("aria", expect.objectContaining({
+      automaticFailure: true, label: "Strength ability check",
+      conditionReasons: ["roller: Blinded: fail"],
+    }), false);
+  });
+
+  test("combines attacker and target conditions based on attack distance", async () => {
+    const attacker = { ...character, conditions: [{ id: "blind", name: "Blinded", preset: "Blinded" }] };
+    const target = { ...character, id: "borin", name: "Borin", conditions: [{ id: "prone", name: "Prone", preset: "Prone" }] };
+    const recorded = vi.fn().mockResolvedValue(true);
+    render(<MantineProvider><DiceRoller actors={[attacker, target]} onActorRoll={recorded} /></MantineProvider>);
+    await selectValue("Roll type", "Attack roll");
+    await selectValue("Actor", "Aria (character)");
+    await selectValue("Attack target (optional)", "Borin (character)");
+    expect(screen.getByText("Strength modifier: -1")).toBeInTheDocument();
+    expect(screen.queryByText("Proficiency bonus: +2")).not.toBeInTheDocument();
+    expect(screen.getByText("Effective mode: disadvantage")).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Distance to target in feet (optional)" }), "5");
+    expect(screen.getByText("Effective mode: normal")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add proficiency bonus" }));
+    expect(screen.getByText("Proficiency bonus: +2")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add proficiency bonus" }));
+    expect(screen.queryByText("Proficiency bonus: +2")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add proficiency bonus" }));
+    await userEvent.click(screen.getByRole("button", { name: "Roll attack" }));
+    expect(recorded).toHaveBeenCalledWith("aria", expect.objectContaining({
+      mode: "normal", modifier: 1, label: "Strength attack roll against Borin",
+      conditionReasons: ["roller: Blinded: disadvantage", "target: Prone: advantage"],
+    }), false);
+    expect(screen.getByRole("checkbox", { name: "Ignore condition rules (DM override)" })).toBeEnabled();
   });
 
   test("a manually chosen matching save resolves the requirement and uses its DC", async () => {
@@ -252,6 +338,37 @@ describe("DiceRoller", () => {
     expect(await screen.findByText(/death saves 0 successes \/ 2 failures/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Reset demo actor" }));
     expect(screen.getByText(/death saves 0 successes \/ 0 failures/i)).toBeInTheDocument();
+  });
+
+  test("playground applies an edited condition preset to saving throws", async () => {
+    render(<MantineProvider><Playground /></MantineProvider>);
+    await selectValue("Condition preset", "Restrained");
+    await userEvent.click(screen.getByRole("button", { name: "Add status effect" }));
+    await selectValue("Roll type", "Saving throw");
+    await selectValue("Actor", "Demo Hero (character)");
+    await selectValue("Ability", "Dexterity");
+    expect(screen.getByText("Effective mode: disadvantage")).toBeInTheDocument();
+    expect(screen.getByText(/Condition rules: Restrained/)).toBeInTheDocument();
+  });
+
+  test("a custom automatic death-save failure is recorded and unblocks combat", async () => {
+    const user = userEvent.setup();
+    render(<MantineProvider><Playground /></MantineProvider>);
+    await user.type(screen.getByRole("textbox", { name: "Status name" }), "Death curse");
+    await user.click(screen.getByRole("button", { name: "Add save rule" }));
+    await selectValue("Save target 1", "Death saves");
+    await selectValue("Save effect 1", "Automatic failure");
+    await user.click(screen.getByRole("button", { name: "Add status effect" }));
+    await user.click(screen.getByRole("button", { name: "Start combat demo" }));
+    await user.click(screen.getByRole("button", { name: "Roll initiative" }));
+    await selectValue("Roll type", "Death saving throw");
+    await selectValue("Actor", "Demo Hero (character)");
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    await user.click(screen.getByRole("button", { name: "Roll death save" }));
+    expect(await screen.findByText(/death saves 0 successes \/ 1 failures/i)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Automatic failure");
+    expect(screen.getByRole("button", { name: "Next turn" })).toBeEnabled();
+    expect(screen.getByText("Automatic failure", { selector: "p" })).toBeInTheDocument();
   });
 
   test("playground blocks the next turn until a modified death save is rolled", async () => {
