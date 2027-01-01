@@ -120,6 +120,18 @@ export interface Condition {
   movementRule?: "none" | "half" | "zero" | "immobile";
 }
 
+export interface AttackAction {
+  id: string;
+  name: string;
+  ability: AbilityScoreName;
+  attackBonus: number;
+  damageDiceCount: number;
+  damageDie: number;
+  damageBonus: number;
+  damageType?: string;
+  description?: string;
+}
+
 export interface ActorBase {
   id: string;
   name: string;
@@ -141,6 +153,9 @@ export interface ActorBase {
   inventory: InventoryItem[];
   spells: ActorSpell[];
   conditions: Condition[];
+  creatureType?: string;
+  skillBonuses?: Partial<Record<SkillName, number>>;
+  attacks?: AttackAction[];
 }
 
 export interface Character extends ActorBase {
