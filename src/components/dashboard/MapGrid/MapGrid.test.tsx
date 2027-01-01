@@ -10,6 +10,7 @@ import { MantineProvider } from "@mantine/core";
 import { beforeEach, vi } from "vitest";
 import { useState } from "react";
 import { MapGrid } from "./MapGrid";
+import { DraggableToken } from "../Token/DraggableToken";
 import type { Character, Token } from "@/types/campaigns";
 import { confirm } from "@tauri-apps/plugin-dialog";
 
@@ -125,6 +126,16 @@ function renderMapGrid(
 }
 
 describe("MapGrid actor integration", () => {
+  test("shows the linked actor's initial for a placed token without an image", () => {
+    renderMapGrid({ ...token, name: "Old name", imageUrl: undefined, actorId: character.id });
+    expect(screen.getByRole("img", { name: "Aria" })).toHaveTextContent("A");
+  });
+
+  test("shows an initial for a draggable token without an image", () => {
+    render(<DraggableToken token={{ ...token, name: "Marsh Warden", imageUrl: undefined }} />);
+    expect(screen.getByRole("img", { name: "Marsh Warden" })).toHaveTextContent("M");
+  });
+
   test("does not offer actor assignment or duplication in the context menu", async () => {
     const user = userEvent.setup();
     renderMapGrid({

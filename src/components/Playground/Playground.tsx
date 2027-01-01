@@ -7,6 +7,9 @@ import { applyDeathSave, decrementActorRoundConditions, decrementActorTurnCondit
 import { InitiativeTracker } from "@/components/dashboard/MapGrid/InitiativeTracker";
 import { useCombatSaveRequirements } from "@/components/dashboard/CampaignDashboard/useCombatSaveRequirements";
 import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
+import CreatureLibrary from "@/components/dashboard/CampaignDashboard/CreatureLibrary";
+import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
+import type { CreatureTemplate } from "@/utils/creatureLibrary";
 
 const demoActor: Character = {
   id: "demo-hero",
@@ -43,6 +46,17 @@ export default function Playground() {
   const [actor, setActor] = useState<Actor>(demoActor);
   const [target, setTarget] = useState<Actor>(demoTarget);
   const [showTarget, setShowTarget] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [libraryStore] = useState(() => {
+    let entries: CreatureTemplate[] = structuredClone(EXAMPLE_CREATURES);
+    return {
+      load: async () => structuredClone(entries),
+      update: async (change: (current: CreatureTemplate[]) => CreatureTemplate[]) => {
+        entries = change(structuredClone(entries));
+        return structuredClone(entries);
+      },
+    };
+  });
   const [history, setHistory] = useState<DiceRollResult[]>([]);
   const [showCombatDemo, setShowCombatDemo] = useState(false);
   const encounterGeneration = useRef(0);
@@ -105,13 +119,24 @@ export default function Playground() {
           death saves {getDeathSaves(actor).successes} successes / {getDeathSaves(actor).failures} failures.
         </p>
         <button type="button" onClick={() => setActor(demoActor)}>Reset demo actor</button>
+        <button type="button" onClick={() => setShowLibrary((current) => !current)}>
+          {showLibrary ? "Hide creature library" : "Show creature library"}
+        </button>
+        {showLibrary && <div style={{ height: 600 }}>
+          <CreatureLibrary store={libraryStore} combatActive={showCombatDemo} fileTransfer={false} playground
+            onAddActor={async (entry) => {
+              setTarget(entry);
+              setShowTarget(true);
+              return true;
+            }} />
+        </div>}
         <section aria-label="Demo Hero conditions">
           <ConditionManager actor={actor} onUpdateActor={async (updated) => { setActor(updated); return true; }} initiallyOpen />
         </section>
         <button type="button" onClick={() => setShowTarget(true)} disabled={showTarget}>Add test target</button>
-        {showTarget && <section aria-label="Test Target conditions">
-          <h3>Test Target</h3>
-          <button type="button" onClick={() => setTarget(demoTarget)}>Reset test target</button>
+        {showTarget && <section aria-label={`${target.name} conditions`}>
+          <h3>{target.name}</h3>
+          <button type="button" disabled={showCombatDemo} onClick={() => setTarget(demoTarget)}>Reset to default test target</button>
           <ConditionManager actor={target} onUpdateActor={async (updated) => { setTarget(updated); return true; }} />
         </section>}
         <button type="button" onClick={() => { combatActiveRef.current = true; setShowCombatDemo(true); }} disabled={showCombatDemo}>

@@ -21,12 +21,14 @@ import {
 import { useForm } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
 import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
+import AttackActionsEditor from "./AttackActionsEditor";
 import { conditionMovementEffects } from "@/utils/conditions";
 import type {
   AbilityScoreName,
   AbilityScores,
   Actor,
   ActorKind,
+  AttackAction,
   Alignment,
   Character,
   HitPoints,
@@ -59,6 +61,10 @@ interface CharacterManagerProps {
   onUpdateActor: (actor: Actor) => Promise<boolean>;
   onDeleteActor: (actor: Actor) => Promise<boolean>;
   onPlaceActor: (actor: Actor) => Promise<boolean>;
+  libraryMode?: boolean;
+  onUseTemplate?: (actor: Actor) => Promise<boolean>;
+  onSaveTemplate?: (actor: Actor) => Promise<boolean>;
+  onRollAttack?: (actorId: string, attackId: string) => void;
 }
 
 interface ActorFormValues {
@@ -74,6 +80,9 @@ interface ActorFormValues {
   faction: string;
   size: string;
   challengeRating: string;
+  creatureType: string;
+  attacks: AttackAction[];
+  skillBonuses: Partial<Record<SkillName, number>>;
   abilityScores: AbilityScores;
   hitPoints: HitPoints;
   essential: boolean;
@@ -161,6 +170,9 @@ const initialValues: ActorFormValues = {
   faction: "",
   size: "Medium",
   challengeRating: "",
+  creatureType: "",
+  attacks: [],
+  skillBonuses: {},
   abilityScores: {
     strength: 10,
     dexterity: 10,
@@ -204,6 +216,10 @@ export default function CharacterManager({
   onUpdateActor,
   onDeleteActor,
   onPlaceActor,
+  libraryMode = false,
+  onUseTemplate,
+  onSaveTemplate,
+  onRollAttack,
 }: CharacterManagerProps) {
   const [formOpened, setFormOpened] = useState(false);
   const [editingActorId, setEditingActorId] = useState<string | null>(null);
@@ -211,6 +227,11 @@ export default function CharacterManager({
     null,
   );
   const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState("");
+  const [ratingFilter, setRatingFilter] = useState("");
+  const [librarySort, setLibrarySort] = useState<"name" | "latest">("name");
+  const [newSkillBonus, setNewSkillBonus] = useState<string | null>(null);
   const [deathCorrectionOpen, setDeathCorrectionOpen] = useState(false);
   const [deathSuccesses, setDeathSuccesses] = useState<number | string>(0);
   const [deathFailures, setDeathFailures] = useState<number | string>(0);
@@ -239,6 +260,15 @@ export default function CharacterManager({
         (Number.isInteger(value) && value >= 1 && value <= 20)
           ? null
           : "Level must be between 1 and 20",
+      attacks: (attacks) => attacks.every((attack) =>
+        attack.name.trim() && Number.isSafeInteger(attack.attackBonus) && Math.abs(attack.attackBonus) <= 1000 &&
+        Number.isSafeInteger(attack.damageBonus) && Math.abs(attack.damageBonus) <= 1000 &&
+        Number.isInteger(attack.damageDiceCount) && attack.damageDiceCount >= 1 && attack.damageDiceCount <= 50 &&
+        [4, 6, 8, 10, 12, 20, 100].includes(attack.damageDie))
+        ? null : "Each attack needs a name, valid bonuses and between 1 and 50 damage dice.",
+      skillBonuses: (bonuses) => Object.values(bonuses).every((bonus) =>
+        Number.isSafeInteger(bonus) && Math.abs(bonus) <= 1000)
+        ? null : "Skill bonuses must be whole numbers between -1000 and 1000.",
       hitPoints: {
         current: (value, values) =>
           value >= 0 && value <= values.hitPoints.maximum
@@ -267,11 +297,19 @@ export default function CharacterManager({
   const lifeState = selectedActor ? getDeathStatus(selectedActor) : null;
   const movement = selectedActor ? conditionMovementEffects(selectedActor) : undefined;
   const filteredActors = actors.filter((actor) =>
-    `${actor.name} ${actor.kind}`.toLowerCase().includes(search.toLowerCase()),
+    `${actor.name} ${actor.kind}`.toLowerCase().includes(search.toLowerCase()) &&
+    (!libraryMode || !kindFilter || actor.kind === kindFilter) &&
+    (!libraryMode || (actor.creatureType ?? "").toLowerCase().includes(typeFilter.toLowerCase())) &&
+    (!libraryMode || !ratingFilter ||
+      (actor.kind === "monster" && (actor.challengeRating ?? "").toLowerCase().includes(ratingFilter.toLowerCase()))),
   );
+  if (libraryMode) {
+    if (librarySort === "latest") filteredActors.reverse();
+    else filteredActors.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }
 
   useEffect(() => {
-    if (!selectedActor) return;
+    if (!selectedActor || libraryMode) return;
     if (
       !`${selectedActor.name} ${selectedActor.kind}`
         .toLowerCase()
@@ -279,7 +317,7 @@ export default function CharacterManager({
     ) {
       setSearch("");
     }
-  }, [search, selectedActor]);
+  }, [search, selectedActor, libraryMode]);
 
   useEffect(() => {
     const details = selectedActorDetailsRef.current;
@@ -310,6 +348,10 @@ export default function CharacterManager({
     setEditingActorId(null);
     setDuplicatingActorId(null);
     form.reset();
+    if (libraryMode) {
+      form.setFieldValue("kind", "monster");
+      form.setFieldValue("essential", false);
+    }
     setFormOpened(true);
   }
 
@@ -336,6 +378,9 @@ export default function CharacterManager({
       size: actor.kind === "monster" ? (actor.size ?? "Medium") : "Medium",
       challengeRating:
         actor.kind === "monster" ? (actor.challengeRating ?? "") : "",
+      creatureType: actor.creatureType ?? "",
+      attacks: structuredClone(actor.attacks ?? []),
+      skillBonuses: { ...actor.skillBonuses },
       abilityScores: actor.abilityScores,
       essential: isEssential(actor),
       hitPoints:
@@ -423,6 +468,9 @@ export default function CharacterManager({
       name: values.name.trim(),
       description: values.description.trim() || undefined,
       notes: values.notes.trim() || undefined,
+      creatureType: values.kind === "character" ? undefined : values.creatureType.trim() || undefined,
+      attacks: values.kind === "character" ? existingActor?.attacks : structuredClone(values.attacks),
+      skillBonuses: values.kind === "character" ? existingActor?.skillBonuses : { ...values.skillBonuses },
       imageUrl: values.tokenImageUrl,
       tokenImagePath: values.tokenImagePath,
       abilityScores: values.abilityScores,
@@ -632,6 +680,18 @@ export default function CharacterManager({
           value={search}
           onChange={(event) => setSearch(event.currentTarget.value)}
         />
+        {libraryMode && <>
+          <Select label="Sort by" value={librarySort} allowDeselect={false}
+            data={[{ value: "name", label: "Name (A–Z)" }, { value: "latest", label: "Latest saved" }]}
+            onChange={(value) => { if (value === "name" || value === "latest") setLibrarySort(value); }} />
+          {librarySort === "latest" && <Text size="xs" c="dimmed">New, edited, and imported entries appear first.</Text>}
+          <Group grow>
+            <Select label="Kind" placeholder="All kinds" clearable value={kindFilter} onChange={setKindFilter}
+              data={[{ value: "npc", label: "NPC" }, { value: "monster", label: "Monster" }]} />
+            <TextInput label="Creature type" value={typeFilter} onChange={(event) => setTypeFilter(event.currentTarget.value)} />
+            <TextInput label="Challenge rating" value={ratingFilter} onChange={(event) => setRatingFilter(event.currentTarget.value)} />
+          </Group>
+        </>}
         <ScrollArea flex={1} mih={0} offsetScrollbars>
           <Stack gap="sm">
             {actors.length === 0 ? (
@@ -699,6 +759,7 @@ export default function CharacterManager({
                   </Group>
                   <Group gap="xs">
                     <Badge>{selectedActor.kind}</Badge>
+                    {selectedActor.creatureType && <Badge variant="light">{selectedActor.creatureType}</Badge>}
                     {lifeState && (
                       <Badge
                         color={LIFE_STATE_BADGES[lifeState].color}
@@ -819,7 +880,21 @@ export default function CharacterManager({
                           ?.label ?? skill,
                     )}
                   </Text>
-                  <ConditionManager key={selectedActor.id} actor={selectedActor} onUpdateActor={onUpdateActor} />
+                  {selectedActor.skillBonuses && Object.entries(selectedActor.skillBonuses).map(([skill, bonus]) =>
+                    <Text key={skill} size="sm">{SKILL_OPTIONS.find((option) => option.value === skill)?.label ?? skill}: {bonus >= 0 ? "+" : ""}{bonus}</Text>)}
+                  {(selectedActor.attacks ?? []).map((attack) => <Stack key={attack.id} gap={0}>
+                    <Group justify="space-between">
+                      <Text size="sm">{attack.name}: {attack.attackBonus >= 0 ? "+" : ""}{attack.attackBonus} to hit; {attack.damageDiceCount}d{attack.damageDie}{attack.damageBonus >= 0 ? "+" : ""}{attack.damageBonus} {attack.damageType}</Text>
+                      {onRollAttack && <Button size="xs" variant="light" onClick={() => onRollAttack(selectedActor.id, attack.id)}>Roll attack</Button>}
+                    </Group>
+                    {attack.description && <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{attack.description}</Text>}
+                  </Stack>)}
+                  {!libraryMode && <ConditionManager key={selectedActor.id} actor={selectedActor} onUpdateActor={onUpdateActor} />}
+                  {onUseTemplate && <Button size="xs" onClick={() => void onUseTemplate(selectedActor)}>Add to campaign</Button>}
+                  {onSaveTemplate && selectedActor.kind !== "character" && <>
+                    <Button size="xs" variant="light" onClick={() => void onSaveTemplate(selectedActor)}>Save to library</Button>
+                    <Text size="xs" c="dimmed">Saves a new, independent library copy without token images, conditions, inventory or spells.</Text>
+                  </>}
                   {selectedActor.description && (
                     <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
                       <strong>Description:</strong> {selectedActor.description}
@@ -894,7 +969,7 @@ export default function CharacterManager({
             <Stack gap="sm" pr="xs">
               <Select
                 label="Type"
-                data={KIND_OPTIONS}
+                data={libraryMode ? KIND_OPTIONS.filter((option) => option.value !== "character") : KIND_OPTIONS}
                 value={form.values.kind}
                 disabled={Boolean(editingActorId)}
                 onChange={(value) => {
@@ -1004,6 +1079,34 @@ export default function CharacterManager({
                   />
                 </SimpleGrid>
               )}
+              {form.values.kind !== "character" && <>
+                <TextInput label="Creature type" {...form.getInputProps("creatureType")} />
+                <AttackActionsEditor attacks={form.values.attacks} onChange={(attacks) => form.setFieldValue("attacks", attacks)} />
+                {form.errors.attacks && <Text size="xs" c="red">{form.errors.attacks}</Text>}
+                <Text size="sm" fw={600}>Custom skill bonuses</Text>
+                {Object.entries(form.values.skillBonuses).map(([skill, bonus]) => <Group key={skill}>
+                  <NumberInput label={SKILL_OPTIONS.find((option) => option.value === skill)?.label ?? skill}
+                    value={Number.isFinite(bonus) ? bonus : ""} allowDecimal={false} onChange={(value) => form.setFieldValue("skillBonuses", {
+                      ...form.values.skillBonuses, [skill]: value === "" ? Number.NaN : Number(value),
+                    })} />
+                  <Button size="xs" variant="subtle" color="red" onClick={() => {
+                    const next = { ...form.values.skillBonuses };
+                    const key = SKILL_OPTIONS.find((option) => option.value === skill)?.value;
+                    if (key) delete next[key];
+                    form.setFieldValue("skillBonuses", next);
+                  }}>Remove</Button>
+                </Group>)}
+                {form.errors.skillBonuses && <Text size="xs" c="red">{form.errors.skillBonuses}</Text>}
+                <Group>
+                  <Select label="Add skill bonus" data={SKILL_OPTIONS.filter((option) => form.values.skillBonuses[option.value] === undefined)}
+                    value={newSkillBonus} onChange={setNewSkillBonus} />
+                  <Button size="xs" disabled={!newSkillBonus} onClick={() => {
+                    const selected = SKILL_OPTIONS.find((option) => option.value === newSkillBonus);
+                    if (selected) form.setFieldValue("skillBonuses", { ...form.values.skillBonuses, [selected.value]: 0 });
+                    setNewSkillBonus(null);
+                  }}>Add</Button>
+                </Group>
+              </>}
 
               <Title order={5}>Shared stats</Title>
               <SimpleGrid cols={3}>
@@ -1025,7 +1128,7 @@ export default function CharacterManager({
                 ))}
               </SimpleGrid>
               <SimpleGrid cols={2}>
-                <NumberInput
+                {!libraryMode && <NumberInput
                   label="Current HP"
                   min={0}
                   allowDecimal={false}
@@ -1037,7 +1140,7 @@ export default function CharacterManager({
                       current: Number(value),
                     })
                   }
-                />
+                />}
                 <NumberInput
                   label="Maximum HP"
                   min={1}
@@ -1048,10 +1151,11 @@ export default function CharacterManager({
                     form.setFieldValue("hitPoints", {
                       ...form.values.hitPoints,
                       maximum: Number(value),
+                      ...(libraryMode ? { current: Number(value) } : {}),
                     })
                   }
                 />
-                <NumberInput
+                {!libraryMode && <NumberInput
                   label="Temporary HP"
                   min={0}
                   allowDecimal={false}
@@ -1063,7 +1167,7 @@ export default function CharacterManager({
                       temporary: Number(value),
                     })
                   }
-                />
+                />}
                 <NumberInput
                   label="Armor class"
                   min={0}
@@ -1128,6 +1232,7 @@ export default function CharacterManager({
                 }
               />
 
+              {!libraryMode && <>
               <Title order={5}>Token</Title>
               <Group align="flex-end">
                 <Select
@@ -1191,6 +1296,7 @@ export default function CharacterManager({
                   }
                 />
               )}
+              </>}
 
               <Textarea
                 label="Description"

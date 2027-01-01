@@ -1,4 +1,4 @@
-import type { AbilityScoreName } from "@/types/campaigns";
+import type { AbilityScoreName, AttackAction } from "@/types/campaigns";
 import type { ConditionRollContext } from "@/utils/conditions";
 
 export const DICE_TYPES = [4, 6, 8, 10, 12, 20, 100] as const;
@@ -38,6 +38,7 @@ export interface DiceRollResult {
   conditionSaveSnapshot?: { ability: AbilityScoreName | "death"; reasons: string[] };
   conditionRollSnapshot?: { context: ConditionRollContext; targetActorId?: string; reasons: string[] };
   conditionOverride?: boolean;
+  attackActionSnapshot?: AttackAction;
 }
 
 export interface DiceRollOptions {

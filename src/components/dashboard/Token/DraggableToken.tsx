@@ -32,7 +32,9 @@ export function DraggableToken({ token, actor }: DraggableTokenProps) {
             className="h-full w-full object-cover"
           />
         ) : (
-          <div className="h-full w-full rounded-full bg-zinc-700" />
+          <div role="img" aria-label={displayName} className="flex h-full w-full items-center justify-center rounded-full bg-zinc-700 font-bold text-white">
+            {displayName.charAt(0).toUpperCase()}
+          </div>
         )}
         <div className="token-label">
           {actor && (
