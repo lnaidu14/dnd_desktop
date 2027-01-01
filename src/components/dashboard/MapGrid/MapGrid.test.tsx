@@ -392,6 +392,25 @@ describe("MapGrid actor integration", () => {
     }
 
     expect(await screen.findByText("Distance: 35 ft")).toBeInTheDocument();
+    expect(screen.getByText(/This path exceeds the adjusted speed/)).toBeInTheDocument();
+  });
+
+  test("warns about a restrained actor's movement without blocking the DM", async () => {
+    const user = userEvent.setup();
+    const restrained = { ...character, conditions: [{ id: "r", name: "Restrained", preset: "Restrained" }] };
+    const onMoveToken = vi.fn().mockResolvedValue(false);
+    const { container } = renderMapGrid(
+      { ...token, actorId: character.id }, 1, 2, { actor: restrained, onMoveToken },
+    );
+    await user.click(screen.getByRole("button", { name: "Switch to Combat Mode" }));
+    await user.click(await screen.findByRole("button", { name: "Roll initiative" }));
+    await user.click(screen.getByAltText("Aria"));
+    const cells = container.querySelectorAll('[class*="border-white/10"]');
+    fireEvent.mouseEnter(cells[1]);
+    expect(screen.getByText(/Adjusted voluntary movement: 0 ft/)).toBeInTheDocument();
+    expect(screen.getByText(/This path exceeds the adjusted speed/)).toBeInTheDocument();
+    fireEvent.click(cells[1]);
+    await waitFor(() => expect(onMoveToken).toHaveBeenCalledTimes(1), { timeout: 3000 });
   });
 
   test("allows another movement after a destination is rejected during saving", async () => {

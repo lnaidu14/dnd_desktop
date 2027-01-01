@@ -20,6 +20,8 @@ import {
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
+import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
+import { conditionMovementEffects } from "@/utils/conditions";
 import type {
   AbilityScoreName,
   AbilityScores,
@@ -263,6 +265,7 @@ export default function CharacterManager({
 
   const selectedActor = actors.find((actor) => actor.id === selectedActorId);
   const lifeState = selectedActor ? getDeathStatus(selectedActor) : null;
+  const movement = selectedActor ? conditionMovementEffects(selectedActor) : undefined;
   const filteredActors = actors.filter((actor) =>
     `${actor.name} ${actor.kind}`.toLowerCase().includes(search.toLowerCase()),
   );
@@ -731,6 +734,12 @@ export default function CharacterManager({
                     </Text>
                     <Text size="sm">AC: {selectedActor.armorClass}</Text>
                     <Text size="sm">Speed: {selectedActor.speed} ft.</Text>
+                    {movement && movement.rules.length > 0 && (
+                      <Text size="sm" c="orange">
+                        Adjusted voluntary movement: {movement.speed} ft
+                        {" "}({movement.rules.map((item) => item.name).join(", ")}).
+                      </Text>
+                    )}
                     <Text size="sm">
                       Initiative: {formatBonus(selectedActor.initiativeBonus)}
                     </Text>
@@ -810,38 +819,7 @@ export default function CharacterManager({
                           ?.label ?? skill,
                     )}
                   </Text>
-                  <Text size="sm" fw={600}>
-                    Status effects
-                  </Text>
-                  {selectedActor.conditions.length > 0 ? (
-                    <Stack gap={4}>
-                      {selectedActor.conditions.map((condition) => (
-                        <div key={condition.id}>
-                          <Text size="sm" fw={500}>
-                            {condition.name}
-                          </Text>
-                          {condition.description && (
-                            <Text size="xs" c="dimmed">
-                              {condition.description}
-                            </Text>
-                          )}
-                          {condition.durationType !== "indefinite" &&
-                            typeof condition.remainingDuration === "number" && (
-                              <Text size="xs" c="dimmed">
-                                {condition.remainingDuration}{" "}
-                                {condition.durationType === "turns"
-                                  ? "turn(s) remaining"
-                                  : "round(s) remaining"}
-                              </Text>
-                            )}
-                        </div>
-                      ))}
-                    </Stack>
-                  ) : (
-                    <Text size="sm" c="dimmed">
-                      No active status effects.
-                    </Text>
-                  )}
+                  <ConditionManager key={selectedActor.id} actor={selectedActor} onUpdateActor={onUpdateActor} />
                   {selectedActor.description && (
                     <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
                       <strong>Description:</strong> {selectedActor.description}
