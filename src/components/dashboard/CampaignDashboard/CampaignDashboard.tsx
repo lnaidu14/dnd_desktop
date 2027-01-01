@@ -47,7 +47,8 @@ import {
 } from "@mantine/core";
 import {
   ArrowLeft,
-  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   FileIcon,
   Plus,
   Trash2,
@@ -63,6 +64,7 @@ import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
 import { CampaignSaveQueue } from "@/utils/campaignSaveQueue";
 import { useCombatSaveRequirements } from "./useCombatSaveRequirements";
+import classes from "./CampaignDashboard.module.css";
 
 interface CampaignDashboardProps {
   campaign: Campaign;
@@ -75,8 +77,6 @@ interface SceneFormValues {
   name: string;
   mapImage: string | null;
 }
-
-const SIDEBAR_WIDTH = "clamp(320px, 45vw, 400px)";
 
 function formatSaveDate(value?: string): string {
   if (!value) return "Date unavailable";
@@ -914,6 +914,7 @@ export function CampaignDashboard({
             h={56}
             align="center"
             justify="space-between"
+            gap="sm"
             style={{
               flexShrink: 0,
             }}
@@ -923,11 +924,14 @@ export function CampaignDashboard({
               size="md"
               disabled={isLeaving}
               onClick={handleBack}
+              style={{ flexShrink: 0 }}
             >
               Back to Campaigns
             </Button>
 
-            <h2 style={{ margin: 0 }}>{campaign.name}</h2>
+            <h2 title={campaign.name} style={{ margin: 0, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {campaign.name}
+            </h2>
           </Flex>
 
           {/* Workspace Body */}
@@ -936,6 +940,7 @@ export function CampaignDashboard({
             mih={0}
             w="100%"
             pos="relative"
+            className={classes.workspace}
             style={{
               overflow: "hidden",
             }}
@@ -944,18 +949,13 @@ export function CampaignDashboard({
             <Box
               component="aside"
               id="campaign-dashboard-sidebar"
+              aria-label="Campaign sidebar"
               h="100%"
-              w={isSidebarCollapsed ? 0 : SIDEBAR_WIDTH}
-              miw={isSidebarCollapsed ? 0 : SIDEBAR_WIDTH}
-              style={{
-                flexShrink: 0,
-                overflow: "hidden",
-                transition: "width 150ms ease, min-width 150ms ease",
-              }}
+              className={`${classes.sidebar} ${isSidebarCollapsed ? classes.sidebarCollapsed : ""}`}
             >
               <Box
                 h="100%"
-                w={SIDEBAR_WIDTH}
+                w="100%"
                 style={{
                   overflow: "hidden",
                 }}
@@ -987,7 +987,7 @@ export function CampaignDashboard({
                     }}
                   >
                     {/* Tab Navigation */}
-                    <Tabs.List>
+                    <Tabs.List pr={36}>
                       <Tabs.Tab value="scenes">Scenes</Tabs.Tab>
 
                       <Tabs.Tab value="actors">Actors</Tabs.Tab>
@@ -1302,28 +1302,22 @@ export function CampaignDashboard({
                 </Flex>
               )}
             </Box>
-            <ActionIcon
-              variant="default"
-              size="sm"
+            <button
+              type="button"
+              style={{ position: "absolute" }}
               onClick={() => setIsSidebarCollapsed((prev) => !prev)}
               title={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
               aria-label={isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}
               aria-expanded={!isSidebarCollapsed}
               aria-controls="campaign-dashboard-sidebar"
-              style={{
-                position: "absolute",
-                top: 12,
-                left: isSidebarCollapsed ? 0 : `calc(${SIDEBAR_WIDTH} - 12px)`,
-                zIndex: 20,
-                transition: "left 150ms ease",
-              }}
+              className={`${classes.sidebarToggle} ${isSidebarCollapsed ? classes.sidebarToggleCollapsed : ""}`}
             >
               {isSidebarCollapsed ? (
-                <ArrowRight size={20} />
+                <ChevronRight size={18} aria-hidden="true" />
               ) : (
-                <ArrowLeft size={20} />
+                <ChevronLeft size={18} aria-hidden="true" />
               )}
-            </ActionIcon>
+            </button>
           </Flex>
         </Flex>
         <Modal
