@@ -158,6 +158,25 @@ describe("saving throws and death", () => {
     expect(applyDeathSave(actor, 20, 2).hitPoints.current).toBe(1);
   });
 
+  test("an automatic death-save failure does not trigger natural die effects", () => {
+    const actor = applyDamage({ ...makeCampaignWithActor().actors[0], essential: true }, 8);
+    for (const roll of [1, 20]) {
+      const updated = applyDeathSave(actor, roll, roll, true);
+      expect(updated.hitPoints.current).toBe(0);
+      expect(getDeathSaves(updated)).toEqual({ successes: 0, failures: 1, status: "dying" });
+    }
+  });
+
+  test("preserves configured condition rules when campaigns are reloaded", () => {
+    const campaign = makeCampaignWithActor();
+    const actor = addActorCondition(campaign.actors[0], {
+      name: "Custom ward", durationType: "indefinite",
+      saveRules: [{ target: "wisdom", effect: "advantage" }, { target: "death", effect: "fail" }],
+    });
+    const restored = normalizeCampaign(JSON.parse(JSON.stringify({ ...campaign, actors: [actor] })));
+    expect(restored.actors[0].conditions[0].saveRules).toEqual(actor.conditions[0].saveRules);
+  });
+
   test("stabilizes at zero HP and corrects death saves without silently reviving", () => {
     const actor = applyDamage({ ...makeCampaignWithActor().actors[0], essential: true }, 8);
     const stable = stabilizeActor(applyDeathSave(actor, 1));

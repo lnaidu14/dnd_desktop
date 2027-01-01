@@ -1,3 +1,6 @@
+import type { AbilityScoreName } from "@/types/campaigns";
+import type { ConditionRollContext } from "@/utils/conditions";
+
 export const DICE_TYPES = [4, 6, 8, 10, 12, 20, 100] as const;
 export const MAX_DICE_COUNT = 50;
 export const MAX_ROLL_HISTORY = 100;
@@ -30,6 +33,11 @@ export interface DiceRollResult {
   entityType?: string;
   label?: string;
   bonusDice?: BonusDice;
+  automaticFailure?: boolean;
+  conditionReasons?: string[];
+  conditionSaveSnapshot?: { ability: AbilityScoreName | "death"; reasons: string[] };
+  conditionRollSnapshot?: { context: ConditionRollContext; targetActorId?: string; reasons: string[] };
+  conditionOverride?: boolean;
 }
 
 export interface DiceRollOptions {
