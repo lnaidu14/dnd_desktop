@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Collapse,
   Group,
   MultiSelect,
@@ -23,6 +24,8 @@ import {
 import type { DiceRollResult } from "@/utils/dice";
 import type { AbilityScoreName, Actor, PendingSavingThrow } from "@/types/campaigns";
 import { getDeathStatus, isEssential, savingThrowModifier } from "@/utils/campaigns";
+import { conditionRollEffects, conditionSaveEffects } from "@/utils/conditions";
+import type { ConditionRollContext } from "@/utils/conditions";
 import { notifications } from "@mantine/notifications";
 import AnimatedDice from "./AnimatedDice";
 
@@ -70,7 +73,7 @@ export default function DiceRoller({
   onRequireSaves,
   onCancelRequiredSave,
 }: DiceRollerProps) {
-  const [purpose, setPurpose] = useState<"general" | "saving" | "death">("general");
+  const [purpose, setPurpose] = useState<"general" | "saving" | "death" | "abilityCheck" | "attack">("general");
   const [ability, setAbility] = useState<AbilityScoreName>("strength");
   const [dc, setDc] = useState<number | string>("");
   const [requiredActors, setRequiredActors] = useState<string[]>([]);
@@ -87,6 +90,13 @@ export default function DiceRoller({
   const [rollMode, setRollMode] = useState<
     "normal" | "advantage" | "disadvantage"
   >("normal");
+  const [ignoreConditionRules, setIgnoreConditionRules] = useState(false);
+  const [proficient, setProficient] = useState(false);
+  const [targetActorId, setTargetActorId] = useState<string | null>(null);
+  const [targetDistance, setTargetDistance] = useState<number | string>("");
+  const [requiresSight, setRequiresSight] = useState(false);
+  const [requiresHearing, setRequiresHearing] = useState(false);
+  const [sourceVisible, setSourceVisible] = useState(false);
   const [rollerMode, setRollerMode] = useState("simple");
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [localHistory, setLocalHistory] = useState<DiceRollResult[]>([]);
@@ -100,6 +110,7 @@ export default function DiceRoller({
 
   const isGeneral = purpose === "general";
   const isDeathSave = purpose === "death";
+  const isContextRoll = purpose === "abilityCheck" || purpose === "attack";
   const count = typeof diceCount === "number" ? diceCount : Number(diceCount);
   const modifierValue =
     typeof modifier === "number" ? modifier : Number(modifier);
@@ -107,11 +118,31 @@ export default function DiceRoller({
     Number.isInteger(count) && count >= 1 && count <= MAX_DICE_COUNT;
   const isModifierValid = Number.isSafeInteger(modifierValue);
   const supportsAdvantage = !isGeneral || (diceSize === "20" && count === 1);
-  const mode = supportsAdvantage ? rollMode : "normal";
   const selectedEntity = entities.find(
     (entity) => entity.id === selectedEntityId,
   );
   const selectedActor = actors.find((actor) => actor.id === selectedEntityId);
+  const targetActor = actors.find((actor) => actor.id === targetActorId);
+  const saveEffects = conditionSaveEffects(
+    !isGeneral && !ignoreConditionRules ? selectedActor?.conditions ?? [] : [],
+    isDeathSave ? "death" : ability,
+    supportsAdvantage ? rollMode : "normal",
+  );
+  const distance = targetDistance === "" ? undefined : Number(targetDistance);
+  const validDistance = purpose !== "attack" || !targetActor || distance === undefined ||
+    (Number.isFinite(distance) && distance >= 0);
+  const rollContext: ConditionRollContext = {
+    kind: purpose === "attack" ? "attack" : "abilityCheck",
+    ability, requiresSight, requiresHearing, sourceVisible,
+    distance: purpose === "attack" && targetActor ? distance : undefined,
+  };
+  const contextEffects = conditionRollEffects(
+    isContextRoll && !ignoreConditionRules ? selectedActor?.conditions ?? [] : [],
+    purpose === "attack" && !ignoreConditionRules ? targetActor?.conditions ?? [] : [],
+    rollContext, supportsAdvantage ? rollMode : "normal",
+  );
+  const conditionEffects = isContextRoll ? contextEffects : saveEffects;
+  const mode = conditionEffects.mode;
   const rollEntity = isGeneral ? selectedEntity : selectedActor && {
     id: selectedActor.id,
     name: selectedActor.name,
@@ -132,8 +163,13 @@ export default function DiceRoller({
   const bonusCountValue = Number(bonusCount);
   const validBonus = bonusDie === "none" || (Number.isInteger(bonusCountValue) &&
     bonusCountValue >= 1 && bonusCountValue <= MAX_DICE_COUNT);
+  const abilityModifier = selectedActor ? Math.floor((selectedActor.abilityScores[ability] - 10) / 2) : 0;
+  const appliesProficiency = selectedActor && (isContextRoll ? proficient :
+    purpose === "saving" && selectedActor.savingThrows.includes(ability));
   const baseModifier = !isGeneral && !isDeathSave && selectedActor
-    ? savingThrowModifier(selectedActor, ability) : 0;
+    ? isContextRoll ? abilityModifier + (proficient ? selectedActor.proficiencyBonus : 0)
+      : savingThrowModifier(selectedActor, ability)
+    : 0;
   const maxDiceTotal = isGeneral ? count * Number(diceSize) : 20 +
     (bonusDie === "none" ? 0 : bonusCountValue * Number(bonusDie));
   const safeTotal = Number.isSafeInteger(modifierValue + baseModifier + maxDiceTotal) &&
@@ -142,11 +178,11 @@ export default function DiceRoller({
     (!selectedPendingId || Boolean(selectedPending)) && (isGeneral
     ? isCountValid && isModifierValid && safeTotal
     : Boolean(selectedActor && onActorRoll &&
-        modifier !== "" && isModifierValid && validBonus && safeTotal &&
+        modifier !== "" && isModifierValid && validBonus && safeTotal && validDistance &&
         (isDeathSave
           ? isEssential(selectedActor) && getDeathStatus(selectedActor) === "dying" &&
             (!combatActive || requiredDeathSaveActorId === selectedActor.id)
-          : validDc)));
+          : purpose === "attack" || validDc)));
   const canClearHistory = history === undefined || onClearHistory !== undefined;
 
   async function handleRoll() {
@@ -164,10 +200,31 @@ export default function DiceRoller({
     const abilityLabel = abilities.find((item) => item.value === ability)?.label ?? ability;
     const label = isGeneral ? undefined : isDeathSave
       ? "Death saving throw"
-      : `${abilityLabel} saving throw${effectiveDc === "" ? "" : ` vs DC ${Number(effectiveDc)}`}`;
+      : purpose === "attack" ? `${abilityLabel} attack roll${targetActor ? ` against ${targetActor.name}` : ""}`
+      : `${abilityLabel} ${purpose === "abilityCheck" ? "ability check" : "saving throw"}${effectiveDc === "" ? "" : ` vs DC ${Number(effectiveDc)}`}`;
     const recordedResult = rollEntity
       ? {
           ...result,
+          ...(!isGeneral && conditionEffects.autoFail ? { automaticFailure: true } : {}),
+          ...(!isGeneral && conditionEffects.matches.length ? {
+            conditionReasons: isContextRoll
+              ? contextEffects.matches.map((item) => `${item.owner}: ${item.name}: ${item.effect}`)
+              : saveEffects.matches.map((item) => `${item.name}: ${item.effect}`),
+          } : {}),
+          ...(!isGeneral && !isContextRoll && !ignoreConditionRules ? {
+            conditionSaveSnapshot: {
+              ability: isDeathSave ? "death" as const : ability,
+              reasons: conditionEffects.matches.map((item) => `${item.name}: ${item.effect}`),
+            },
+          } : {}),
+          ...(isContextRoll && !ignoreConditionRules ? {
+            conditionRollSnapshot: {
+              context: rollContext,
+              targetActorId: purpose === "attack" ? targetActor?.id : undefined,
+              reasons: contextEffects.matches.map((item) => `${item.owner}: ${item.name}: ${item.effect}`),
+            },
+          } : {}),
+          ...(!isGeneral && ignoreConditionRules ? { conditionOverride: true } : {}),
           label,
           entityId: rollEntity.id,
           entityName: rollEntity.name,
@@ -202,17 +259,17 @@ export default function DiceRoller({
     }
 
     setLastResult(recordedResult);
-    setResultSummary(isGeneral ? "" : isDeathSave
+    setResultSummary(isGeneral ? "" : conditionEffects.autoFail ? "Automatic failure due to condition rules" : isDeathSave
       ? result.rawTotal === 20 ? "Natural 20: regain 1 HP"
         : result.rawTotal === 1 ? "Natural 1: two failures"
           : result.total >= 10 ? "Success" : "Failure"
-      : effectiveDc === "" ? "" : result.total >= Number(effectiveDc) ? "Success" : "Failure");
+      : purpose === "attack" || effectiveDc === "" ? "" : result.total >= Number(effectiveDc) ? "Success" : "Failure");
     if (history === undefined) {
       setLocalHistory((previous) =>
         [recordedResult, ...previous].slice(0, MAX_ROLL_HISTORY),
       );
     }
-    if (rollerMode === "animated") {
+    if (rollerMode === "animated" && !recordedResult.automaticFailure) {
       setAnimationResult(recordedResult);
     }
   }
@@ -313,11 +370,18 @@ export default function DiceRoller({
             allowDeselect={false}
             data={[
               { value: "general", label: "General roll" },
+              { value: "abilityCheck", label: "Ability check" },
+              { value: "attack", label: "Attack roll" },
               { value: "saving", label: "Saving throw" },
               { value: "death", label: "Death saving throw" },
             ]}
             onChange={(value) => {
-              if (value === "general" || value === "saving" || value === "death") {
+              if (value === "general" || value === "saving" || value === "death" ||
+                value === "abilityCheck" || value === "attack") {
+                setIgnoreConditionRules(false);
+                setRequiresSight(false);
+                setRequiresHearing(false);
+                setSourceVisible(false);
                 setSelectedPendingId(null);
                 setPurpose(value);
                 if (value !== "general" && !actors.some((actor) => actor.id === selectedEntityId)) {
@@ -352,7 +416,7 @@ export default function DiceRoller({
               searchable
               value={selectedEntityId}
               disabled={Boolean(selectedPending)}
-              onChange={setSelectedEntityId}
+              onChange={(value) => { setSelectedEntityId(value); setIgnoreConditionRules(false); }}
               data={actors.map((actor) => ({
                 value: actor.id,
                 label: `${actor.name} (${actor.kind})`,
@@ -367,7 +431,7 @@ export default function DiceRoller({
               </Text>
             )}
 
-          {purpose === "saving" && (
+          {(purpose === "saving" || isContextRoll) && (
             <>
               <Select
                 label="Ability"
@@ -377,17 +441,48 @@ export default function DiceRoller({
                 allowDeselect={false}
                 onChange={(value) => {
                   const selected = abilities.find((item) => item.value === value);
-                  if (selected) setAbility(selected.value);
+                  if (selected) { setAbility(selected.value); setIgnoreConditionRules(false); }
                 }}
               />
               {selectedActor && (
-                <Text size="xs" c="dimmed">
-                  Ability and proficiency bonus: {savingThrowModifier(selectedActor, ability) >= 0 ? "+" : ""}
-                  {savingThrowModifier(selectedActor, ability)}
-                </Text>
+                <>
+                  <Text size="xs" c="dimmed">
+                    {abilities.find((item) => item.value === ability)?.label} modifier: {abilityModifier >= 0 ? "+" : ""}{abilityModifier}
+                  </Text>
+                  {appliesProficiency && <Text size="xs" c="dimmed">
+                    Proficiency bonus: {selectedActor.proficiencyBonus >= 0 ? "+" : ""}{selectedActor.proficiencyBonus}
+                  </Text>}
+                </>
               )}
+              {isContextRoll && <Checkbox label="Add proficiency bonus" checked={proficient}
+                onChange={(event) => setProficient(event.currentTarget.checked)} />}
             </>
           )}
+
+          {purpose === "attack" && (
+            <>
+              <Select label="Attack target (optional)" searchable clearable value={targetActorId}
+                onChange={(value) => { setTargetActorId(value); setTargetDistance(""); setIgnoreConditionRules(false); }}
+                data={actors.map((actor) => ({ value: actor.id, label: `${actor.name} (${actor.kind})` }))} />
+              {targetActor && <>
+                <NumberInput label="Distance to target in feet (optional)" min={0} value={targetDistance} onChange={setTargetDistance} />
+                {distance === undefined && <Text size="xs" c="dimmed">
+                  Enter distance to apply target rules that depend on range.
+                </Text>}
+              </>}
+              {!targetActor && <Text size="xs" c="dimmed">Select a target to apply its condition rules.</Text>}
+            </>
+          )}
+          {isContextRoll && <>
+            {purpose === "abilityCheck" && <>
+              <Checkbox label="This check requires sight" checked={requiresSight}
+                onChange={(event) => setRequiresSight(event.currentTarget.checked)} />
+              <Checkbox label="This check requires hearing" checked={requiresHearing}
+                onChange={(event) => setRequiresHearing(event.currentTarget.checked)} />
+            </>}
+            <Checkbox label="Apply rules when the effect's source is visible" checked={sourceVisible}
+              onChange={(event) => setSourceVisible(event.currentTarget.checked)} />
+          </>}
 
           {(
             <Group grow>
@@ -412,7 +507,7 @@ export default function DiceRoller({
                 onChange={setModifier}
                 allowDecimal={false}
               />
-              {purpose === "saving" && (
+              {(purpose === "saving" || purpose === "abilityCheck") && (
                 <NumberInput label="DC (optional)" value={effectiveDc} onChange={setDc}
                   disabled={activePending?.dc !== undefined}
                   min={0} allowDecimal={false} />
@@ -467,6 +562,22 @@ export default function DiceRoller({
             </div>
           )}
 
+          {!isGeneral && selectedActor && (
+            <Stack gap={2}>
+              {conditionEffects.matches.length > 0 && <>
+                <Text size="xs">Condition rules: {isContextRoll
+                  ? contextEffects.matches.map((item) => `${item.owner === "target" ? "Target: " : ""}${item.name} (${item.effect})`).join(", ")
+                  : saveEffects.matches.map((item) => `${item.name} (${item.effect})`).join(", ")}</Text>
+                <Text size="xs">Effective mode: {mode}{conditionEffects.autoFail ? "; automatic failure" : ""}</Text>
+              </>}
+              {(selectedActor.conditions.some((condition) => (condition.saveRules?.length ?? 0) > 0 ||
+                (condition.rollRules?.length ?? 0) > 0 || Boolean(condition.preset)) ||
+                (targetActor && purpose === "attack" && targetActor.conditions.length > 0)) &&
+                <Checkbox label="Ignore condition rules (DM override)" checked={ignoreConditionRules}
+                  onChange={(event) => setIgnoreConditionRules(event.currentTarget.checked)} />}
+            </Stack>
+          )}
+
           {isGeneral && entities.length > 0 && (
             <Select
               id={`${componentId}-entity`}
@@ -504,7 +615,8 @@ export default function DiceRoller({
               <Text size="xs" c="dimmed">Death saves require an essential actor who is dying at 0 HP.</Text>
             )}
           <Button onClick={() => void handleRoll()} disabled={!canRoll}>
-            {isGeneral ? `Roll ${isCountValid ? count : 1}d${diceSize}` : isDeathSave ? "Roll death save" : "Roll saving throw"}
+            {isGeneral ? `Roll ${isCountValid ? count : 1}d${diceSize}` : isDeathSave ? "Roll death save" :
+              purpose === "abilityCheck" ? "Roll ability check" : purpose === "attack" ? "Roll attack" : "Roll saving throw"}
             {isGeneral && isModifierValid && modifierValue !== 0
               ? ` ${modifierValue > 0 ? "+" : "−"} ${Math.abs(modifierValue)}`
               : ""}
@@ -526,8 +638,8 @@ export default function DiceRoller({
         <Card withBorder p="sm">
           <Group justify="space-between" mb={4}>
             <Text fw={600}>Latest roll</Text>
-            {lastResult.isCritSuccess && <Badge color="green">Natural 20</Badge>}
-            {lastResult.isCritFailure && <Badge color="red">Natural 1</Badge>}
+            {!lastResult.automaticFailure && lastResult.isCritSuccess && <Badge color="green">Natural 20</Badge>}
+            {!lastResult.automaticFailure && lastResult.isCritFailure && <Badge color="red">Natural 1</Badge>}
           </Group>
           <Text size="sm">
             {lastResult.mode === "normal"
@@ -540,6 +652,9 @@ export default function DiceRoller({
             = <strong>{lastResult.total}</strong>
           </Text>
           {lastResult.label && <Text size="xs">{lastResult.label}</Text>}
+          {lastResult.automaticFailure && <Text size="xs">Automatic failure; die rolled for reference.</Text>}
+          {lastResult.conditionReasons && <Text size="xs">Conditions: {lastResult.conditionReasons.join(", ")}</Text>}
+          {lastResult.conditionOverride && <Text size="xs">Condition rules ignored (DM override).</Text>}
           {resultSummary && <Text size="sm" role="status">{resultSummary}</Text>}
           {lastResult.entityName && (
             <Text size="xs" c="dimmed" mt={4}>
@@ -576,10 +691,12 @@ export default function DiceRoller({
                     {roll.mode === "normal" ? "" : ` (${roll.mode})`}
                   </Text>
                   <Text size="sm" fw={700}>
-                    {roll.total}
+                    {roll.automaticFailure ? "Automatic failure" : roll.total}
                   </Text>
                 </Group>
                 {roll.label && <Text size="xs">{roll.label}</Text>}
+                {roll.conditionReasons && <Text size="xs">Conditions: {roll.conditionReasons.join(", ")}</Text>}
+                {roll.conditionOverride && <Text size="xs">Condition rules ignored (DM override).</Text>}
                 <Text size="xs" c="dimmed">
                   {roll.rolls.join(" / ")}
                   {roll.keptRoll === undefined ? "" : `; kept ${roll.keptRoll}`}

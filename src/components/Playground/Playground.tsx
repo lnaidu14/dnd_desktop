@@ -3,9 +3,10 @@ import { useRef, useState } from "react";
 import type { Actor, Character } from "@/types/campaigns";
 import type { DiceRollResult } from "@/utils/dice";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
-import { applyDeathSave, getDeathSaves, getDeathStatus } from "@/utils/campaigns";
+import { applyDeathSave, decrementActorRoundConditions, decrementActorTurnConditions, getDeathSaves, getDeathStatus } from "@/utils/campaigns";
 import { InitiativeTracker } from "@/components/dashboard/MapGrid/InitiativeTracker";
 import { useCombatSaveRequirements } from "@/components/dashboard/CampaignDashboard/useCombatSaveRequirements";
+import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
 
 const demoActor: Character = {
   id: "demo-hero",
@@ -34,15 +35,21 @@ const demoActor: Character = {
   spells: [],
   conditions: [],
 };
+const demoTarget: Character = {
+  ...demoActor, id: "demo-target", name: "Test Target", hitPoints: { current: 10, maximum: 10 },
+};
 
 export default function Playground() {
   const [actor, setActor] = useState<Actor>(demoActor);
+  const [target, setTarget] = useState<Actor>(demoTarget);
+  const [showTarget, setShowTarget] = useState(false);
   const [history, setHistory] = useState<DiceRollResult[]>([]);
   const [showCombatDemo, setShowCombatDemo] = useState(false);
   const encounterGeneration = useRef(0);
   const currentEncounter = encounterGeneration.current;
   const combatActiveRef = useRef(false);
-  const combatSaves = useCombatSaveRequirements([actor]);
+  const demoActors = showTarget ? [actor, target] : [actor];
+  const combatSaves = useCombatSaveRequirements(demoActors);
 
   function recordRoll(result: DiceRollResult) {
     setHistory((previous) => [result, ...previous].slice(0, MAX_ROLL_HISTORY));
@@ -54,7 +61,8 @@ export default function Playground() {
     deathSave: boolean,
     pendingId?: string,
   ) {
-    if (actorId !== actor.id) throw new Error("Demo actor no longer exists.");
+    const rollingActor = demoActors.find((item) => item.id === actorId);
+    if (!rollingActor) throw new Error("Demo actor no longer exists.");
     if (pendingId && !combatSaves.hasPendingSave(pendingId, actorId)) {
       throw new Error("This saving throw is no longer pending.");
     }
@@ -64,7 +72,11 @@ export default function Playground() {
       throw new Error("Only the active actor's unresolved death save can be rolled during combat.");
     }
     try {
-      if (deathSave) setActor(applyDeathSave(actor, result.rawTotal, result.total));
+      if (deathSave) {
+        const updated = applyDeathSave(rollingActor, result.rawTotal, result.total, result.automaticFailure);
+        if (actorId === actor.id) setActor(updated);
+        else setTarget(updated);
+      }
       recordRoll(result);
       combatSaves.completeRoll(actorId, deathSave, turnKey, pendingId);
       return true;
@@ -93,6 +105,15 @@ export default function Playground() {
           death saves {getDeathSaves(actor).successes} successes / {getDeathSaves(actor).failures} failures.
         </p>
         <button type="button" onClick={() => setActor(demoActor)}>Reset demo actor</button>
+        <section aria-label="Demo Hero conditions">
+          <ConditionManager actor={actor} onUpdateActor={async (updated) => { setActor(updated); return true; }} initiallyOpen />
+        </section>
+        <button type="button" onClick={() => setShowTarget(true)} disabled={showTarget}>Add test target</button>
+        {showTarget && <section aria-label="Test Target conditions">
+          <h3>Test Target</h3>
+          <button type="button" onClick={() => setTarget(demoTarget)}>Reset test target</button>
+          <ConditionManager actor={target} onUpdateActor={async (updated) => { setTarget(updated); return true; }} />
+        </section>}
         <button type="button" onClick={() => { combatActiveRef.current = true; setShowCombatDemo(true); }} disabled={showCombatDemo}>
           Start combat demo
         </button>
@@ -100,13 +121,28 @@ export default function Playground() {
           <>
             <div style={{ position: "relative", minHeight: 230 }}>
               <InitiativeTracker
-                combatants={[{ actor, token: { id: "demo-token", actorId: actor.id, name: actor.name, type: "player" } }]}
+                combatants={demoActors.map((item) => ({
+                  actor: item,
+                  token: { id: `${item.id}-token`, actorId: item.id, name: item.name, type: "player" },
+                }))}
                 hoveredActorId={null}
                 onHoverActor={() => {}}
                 onActiveTokenChange={() => {}}
-                onUpdateActor={async (updated) => { setActor(updated); return true; }}
-                onAdvanceConditions={async () => {
+                onUpdateActor={async (updated) => {
+                  if (updated.id === actor.id) setActor(updated);
+                  else if (showTarget && updated.id === target.id) setTarget(updated);
+                  else throw new Error("Demo actor no longer exists.");
+                  return true;
+                }}
+                onAdvanceConditions={async (endingActorId, roundActorIds) => {
                   if (!combatSaves.beginAdvance()) return false;
+                  const advance = (current: Actor) => {
+                    let updated = current.id === endingActorId ? decrementActorTurnConditions(current) : current;
+                    if (roundActorIds.includes(current.id)) updated = decrementActorRoundConditions(updated);
+                    return updated;
+                  };
+                  setActor(advance);
+                  if (showTarget) setTarget(advance);
                   combatSaves.endAdvance();
                   return true;
                 }}
@@ -124,8 +160,8 @@ export default function Playground() {
         )}
         <div id="playground-dice">
           <DiceRoller
-            actors={[actor]}
-            entities={[{ id: actor.id, name: actor.name, type: actor.kind }]}
+            actors={demoActors}
+            entities={demoActors.map((item) => ({ id: item.id, name: item.name, type: item.kind }))}
             history={history}
             onRollRecorded={recordRoll}
             onActorRoll={recordActorRoll}

@@ -92,6 +92,18 @@ export interface ActorSpell {
   notes?: string;
 }
 
+export interface ConditionSaveRule {
+  target: AbilityScoreName | "all" | "death";
+  effect: "advantage" | "disadvantage" | "fail";
+}
+
+export interface ConditionRollRule {
+  target: "abilityCheck" | "attack" | "attackAgainst";
+  ability: AbilityScoreName | "all";
+  effect: "advantage" | "disadvantage" | "fail";
+  when?: "sight" | "hearing" | "within5" | "beyond5" | "sourceVisible";
+}
+
 export interface Condition {
   id: string;
   name: string;
@@ -101,6 +113,11 @@ export interface Condition {
   durationRounds?: number;
   durationType?: "turns" | "rounds" | "indefinite";
   remainingDuration?: number;
+  preset?: string;
+  exhaustionLevel?: number;
+  saveRules?: ConditionSaveRule[];
+  rollRules?: ConditionRollRule[];
+  movementRule?: "none" | "half" | "zero" | "immobile";
 }
 
 export interface ActorBase {

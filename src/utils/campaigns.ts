@@ -261,7 +261,7 @@ export function stabilizeActor(actor: Actor): Actor {
   return correctDeathSaves(actor, 3, 0);
 }
 
-export function applyDeathSave(actor: Actor, naturalRoll: number, total = naturalRoll): Actor {
+export function applyDeathSave(actor: Actor, naturalRoll: number, total = naturalRoll, automaticFailure = false): Actor {
   if (!Number.isInteger(naturalRoll) || naturalRoll < 1 || naturalRoll > 20) {
     throw new RangeError("Death save must be a d20 roll.");
   }
@@ -270,12 +270,12 @@ export function applyDeathSave(actor: Actor, naturalRoll: number, total = natura
   if (!isEssential(actor) || actor.hitPoints.current !== 0 || getDeathStatus(actor) !== "dying") {
     throw new Error("Only a dying essential actor can make a death save.");
   }
-  if (naturalRoll === 20) {
+  if (!automaticFailure && naturalRoll === 20) {
     return { ...actor, hitPoints: { ...actor.hitPoints, current: 1 }, deathSaves: undefined };
   }
   const previous = getDeathSaves(actor);
-  const successes = Math.min(3, previous.successes + (naturalRoll !== 1 && total >= 10 ? 1 : 0));
-  const failures = Math.min(3, previous.failures + (naturalRoll === 1 ? 2 : total < 10 ? 1 : 0));
+  const successes = Math.min(3, previous.successes + (!automaticFailure && naturalRoll !== 1 && total >= 10 ? 1 : 0));
+  const failures = Math.min(3, previous.failures + (automaticFailure ? 1 : naturalRoll === 1 ? 2 : total < 10 ? 1 : 0));
   return {
     ...actor,
     deathSaves: successes === 3
@@ -293,7 +293,7 @@ export function recordActorSavingThrow(
   const actor = campaign.actors.find((item) => item.id === actorId);
   if (!actor) throw new Error("Actor no longer exists.");
   const updated = deathSave
-    ? updateCampaignActor(campaign, applyDeathSave(actor, result.rawTotal, result.total))
+    ? updateCampaignActor(campaign, applyDeathSave(actor, result.rawTotal, result.total, result.automaticFailure))
     : campaign;
   return {
     ...updated,

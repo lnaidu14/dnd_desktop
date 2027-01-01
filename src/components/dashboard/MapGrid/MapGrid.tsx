@@ -16,6 +16,7 @@ import { GridPosition } from "@/types/movement";
 import ModeToggle from "@/components/dashboard/ModeToggle/ModeToggle";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { notifications } from "@mantine/notifications";
+import { conditionMovementEffects } from "@/utils/conditions";
 import {
   InitiativeTracker,
   type InitiativeCombatant,
@@ -326,6 +327,8 @@ export function MapGrid({
   const mapHeight = rows * cellSize;
 
   const distanceTravelled = calculateMovementDistance(movementPath);
+  const movingActor = selectedToken?.actorId ? actorById.get(selectedToken.actorId) : undefined;
+  const movement = movingActor ? conditionMovementEffects(movingActor) : undefined;
 
   return (
     <Flex
@@ -391,6 +394,16 @@ export function MapGrid({
             }}
           >
             <Text c="white">Distance: {distanceTravelled} ft</Text>
+            {movement && <>
+              <Text c="white" size="xs">
+                Adjusted voluntary movement: {movement.speed} ft
+                {movement.rules.length > 0 ? ` (${movement.rules.map((item) => item.name).join(", ")})` : ""}
+              </Text>
+              {distanceTravelled > movement.speed && <Text c="orange" size="xs">
+                This path exceeds the adjusted speed. The DM can still move the token.
+              </Text>}
+              <Text c="dimmed" size="xs">Previous movement and terrain costs are not tracked.</Text>
+            </>}
           </Box>
         )}
 

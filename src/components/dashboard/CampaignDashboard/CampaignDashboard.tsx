@@ -57,6 +57,7 @@ import { DragTokenPreview } from "@/components/campaigns/DragTokenPreview/DragTo
 import { useForm } from "@mantine/form";
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
 import { dropSceneToken, placeActorToken } from "@/utils/sceneTokens";
+import { conditionRollSnapshotMatches, conditionSnapshotMatches } from "@/utils/conditions";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
@@ -628,6 +629,22 @@ export function CampaignDashboard({
     }
     try {
       const saved = await saveAndEmit((current) => {
+        if (result.conditionRollSnapshot) {
+          const currentActor = current.actors.find((item) => item.id === actorId);
+          const targetId = result.conditionRollSnapshot.targetActorId;
+          const target = targetId ? current.actors.find((item) => item.id === targetId) : undefined;
+          if (!currentActor || (targetId && !target)) throw new Error("The actor or target no longer exists.");
+          if (!conditionRollSnapshotMatches(currentActor.conditions, target?.conditions ?? [], result.conditionRollSnapshot)) {
+            throw new Error("Condition rules changed before the roll was recorded. Please roll again.");
+          }
+        }
+        if (result.conditionSaveSnapshot) {
+          const currentActor = current.actors.find((item) => item.id === actorId);
+          if (!currentActor) throw new Error("Actor no longer exists.");
+          if (!conditionSnapshotMatches(currentActor.conditions, result.conditionSaveSnapshot)) {
+            throw new Error("Condition rules changed before the save was recorded. Please roll again.");
+          }
+        }
         if (deathSave && (combatModeRef.current !== inCombat ||
           (inCombat && !combatSaves.canRollDeathSave(actorId, turnKey)))) {
           throw new Error("The combat death save is no longer required.");
