@@ -60,6 +60,9 @@ import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
 import { dropSceneToken, placeActorToken } from "@/utils/sceneTokens";
 import { conditionRollSnapshotMatches, conditionSnapshotMatches } from "@/utils/conditions";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
+import CreatureLibrary from "./CreatureLibrary";
+import { creatureLibraryStorage } from "@/utils/creatureLibraryStorage";
+import { toCreatureTemplate } from "@/utils/creatureLibrary";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
 import { CampaignSaveQueue } from "@/utils/campaignSaveQueue";
@@ -93,7 +96,7 @@ export function CampaignDashboard({
   onBack,
 }: CampaignDashboardProps) {
   const [activeTab, setActiveTab] = useState<
-    "scenes" | "actors" | "dice" | "settings"
+    "scenes" | "actors" | "library" | "dice" | "settings"
   >("scenes");
   const [isCombatMode, setIsCombatMode] = useState(false);
   const combatModeRef = useRef(false);
@@ -127,6 +130,7 @@ export function CampaignDashboard({
 
   const [isAddingScene, setIsAddingScene] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [attackRequest, setAttackRequest] = useState<{ actorId: string; attackId: string } | null>(null);
   const [activeMapUrl, setActiveMapUrl] = useState<string | null>(null);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedActorId, setSelectedActorId] = useState<string | null>(
@@ -589,6 +593,20 @@ export function CampaignDashboard({
     });
   }
 
+  async function handleSaveTemplate(actor: Actor) {
+    if (actor.kind === "character") throw new Error("Only NPCs and monsters can be saved to the library.");
+    try {
+      const entry = toCreatureTemplate(actor);
+      await creatureLibraryStorage.update((current) => [...current, entry]);
+      notifications.show({ color: "green", title: "Saved to library", message: `${actor.name} was added to the shared library.` });
+      return true;
+    } catch (error) {
+      console.error("Failed to save creature to library:", error);
+      notifications.show({ color: "red", title: "Library not saved", message: error instanceof Error ? error.message : String(error) });
+      return false;
+    }
+  }
+
   async function handleUpdateActor(updatedActor: Actor) {
     const original = campaign.actors.find((actor) => actor.id === updatedActor.id);
     if (!original) return false;
@@ -629,6 +647,13 @@ export function CampaignDashboard({
     }
     try {
       const saved = await saveAndEmit((current) => {
+        if (result.attackActionSnapshot) {
+          const currentActor = current.actors.find((item) => item.id === actorId);
+          const attack = currentActor?.attacks?.find((item) => item.id === result.attackActionSnapshot?.id);
+          if (JSON.stringify(attack) !== JSON.stringify(result.attackActionSnapshot)) {
+            throw new Error("The attack action changed before the roll was recorded. Please roll again.");
+          }
+        }
         if (result.conditionRollSnapshot) {
           const currentActor = current.actors.find((item) => item.id === actorId);
           const targetId = result.conditionRollSnapshot.targetActorId;
@@ -968,6 +993,7 @@ export function CampaignDashboard({
                         value as
                           | "scenes"
                           | "actors"
+                          | "library"
                           | "dice"
                           | "settings",
                       )
@@ -991,6 +1017,8 @@ export function CampaignDashboard({
                       <Tabs.Tab value="scenes">Scenes</Tabs.Tab>
 
                       <Tabs.Tab value="actors">Actors</Tabs.Tab>
+
+                      <Tabs.Tab value="library">Library</Tabs.Tab>
 
                       <Tabs.Tab value="dice">Dice</Tabs.Tab>
 
@@ -1149,7 +1177,24 @@ export function CampaignDashboard({
                         onUpdateActor={handleUpdateActor}
                         onDeleteActor={handleDeleteActor}
                         onPlaceActor={handlePlaceActor}
+                        onSaveTemplate={handleSaveTemplate}
+                        onRollAttack={(actorId, attackId) => {
+                          setAttackRequest({ actorId, attackId });
+                          setActiveTab("dice");
+                        }}
                       />
+                    </Tabs.Panel>
+
+                    <Tabs.Panel value="library" h="100%" keepMounted={false}>
+                      <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
+                        onAddActor={async (actor) => {
+                          const added = await handleCreateActor(actor, false);
+                          if (added) {
+                            setSelectedActorId(actor.id);
+                            setActiveTab("actors");
+                          }
+                          return added;
+                        }} />
                     </Tabs.Panel>
 
                     {/* =========================
@@ -1167,6 +1212,8 @@ export function CampaignDashboard({
                         combatBusy={combatSaves.busy}
                         requiredDeathSaveActorId={combatSaves.deathSaveRequired ? combatSaves.turn?.actorId : undefined}
                         pendingSaves={combatSaves.pendingSaves}
+                        attackRequest={attackRequest}
+                        onAttackRequestHandled={() => setAttackRequest(null)}
                         onRequireSaves={combatSaves.turn ? combatSaves.requireSaves : undefined}
                         onCancelRequiredSave={combatSaves.cancelSave}
                       />

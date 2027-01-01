@@ -26,3 +26,16 @@ test("can test attack rules against a separate target", async () => {
   await user.click(screen.getByRole("button", { name: "Roll attack" }));
   expect(screen.getAllByText("Conditions: target: Blinded: advantage").length).toBeGreaterThan(0);
 });
+
+test("library entries replace the playground test target outside combat", async () => {
+  const user = userEvent.setup();
+  render(<MantineProvider><Playground /></MantineProvider>);
+  await user.click(screen.getByRole("button", { name: "Add test target" }));
+  await user.click(screen.getByRole("button", { name: "Show creature library" }));
+  await user.click(await screen.findByRole("button", { name: /Ember Burrower/ }));
+  await user.click(await screen.findByRole("button", { name: "Add to campaign" }));
+  expect(screen.getByRole("region", { name: "Ember Burrower conditions" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Test Target conditions" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Reset to default test target" }));
+  expect(screen.getByRole("region", { name: "Test Target conditions" })).toBeInTheDocument();
+});

@@ -200,6 +200,28 @@ describe("DiceRoller", () => {
     expect(screen.getByRole("checkbox", { name: "Ignore condition rules (DM override)" })).toBeEnabled();
   });
 
+  test("rolls a saved attack and its damage with the recorded bonuses", async () => {
+    const attacker = { ...character, conditions: [{ id: "poison", name: "Poisoned", preset: "Poisoned" }],
+      attacks: [{ id: "bite", name: "Bite", ability: "strength" as const, attackBonus: 4,
+        damageDiceCount: 2, damageDie: 6, damageBonus: 3, damageType: "piercing" }] };
+    const recorded = vi.fn().mockResolvedValue(true);
+    const handled = vi.fn();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    render(<MantineProvider><DiceRoller actors={[attacker]} onActorRoll={recorded}
+      attackRequest={{ actorId: "aria", attackId: "bite" }} onAttackRequestHandled={handled} /></MantineProvider>);
+    expect(await screen.findByText("Attack bonus: +4")).toBeInTheDocument();
+    expect(handled).toHaveBeenCalled();
+    expect(screen.getByText("Effective mode: disadvantage")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Roll attack" }));
+    expect(recorded).toHaveBeenLastCalledWith("aria", expect.objectContaining({
+      mode: "disadvantage", modifier: 4, total: 15, label: "Bite attack roll",
+    }), false);
+    await userEvent.click(screen.getByRole("button", { name: "Roll Bite damage (2d6+3)" }));
+    expect(recorded).toHaveBeenLastCalledWith("aria", expect.objectContaining({
+      dieType: 6, count: 2, modifier: 3, total: 11, label: "Bite damage (piercing)",
+    }), false);
+  });
+
   test("a manually chosen matching save resolves the requirement and uses its DC", async () => {
     const recorded = vi.fn();
     function RequiredSaveRoller() {

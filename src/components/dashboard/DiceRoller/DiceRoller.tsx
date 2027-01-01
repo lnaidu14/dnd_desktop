@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -48,6 +48,8 @@ interface DiceRollerProps {
   pendingSaves?: PendingSavingThrow[];
   onRequireSaves?: (actorIds: string[], ability: AbilityScoreName, dc?: number) => void;
   onCancelRequiredSave?: (id: string) => void;
+  attackRequest?: { actorId: string; attackId: string } | null;
+  onAttackRequestHandled?: () => void;
 }
 
 const abilities: { value: AbilityScoreName; label: string }[] = [
@@ -72,6 +74,8 @@ export default function DiceRoller({
   pendingSaves = [],
   onRequireSaves,
   onCancelRequiredSave,
+  attackRequest,
+  onAttackRequestHandled,
 }: DiceRollerProps) {
   const [purpose, setPurpose] = useState<"general" | "saving" | "death" | "abilityCheck" | "attack">("general");
   const [ability, setAbility] = useState<AbilityScoreName>("strength");
@@ -92,6 +96,7 @@ export default function DiceRoller({
   >("normal");
   const [ignoreConditionRules, setIgnoreConditionRules] = useState(false);
   const [proficient, setProficient] = useState(false);
+  const [attackId, setAttackId] = useState<string | null>(null);
   const [targetActorId, setTargetActorId] = useState<string | null>(null);
   const [targetDistance, setTargetDistance] = useState<number | string>("");
   const [requiresSight, setRequiresSight] = useState(false);
@@ -108,6 +113,22 @@ export default function DiceRoller({
   const rolling = useRef(false);
   const componentId = useId();
 
+  useEffect(() => {
+    if (!attackRequest) return;
+    setPurpose("attack");
+    setSelectedEntityId(attackRequest.actorId);
+    setAttackId(attackRequest.attackId);
+    setSelectedPendingId(null);
+    setIgnoreConditionRules(false);
+    setTargetActorId(null);
+    setTargetDistance("");
+    setModifier(0);
+    setRollMode("normal");
+    setBonusDie("none");
+    setSourceVisible(false);
+    onAttackRequestHandled?.();
+  }, [attackRequest, onAttackRequestHandled]);
+
   const isGeneral = purpose === "general";
   const isDeathSave = purpose === "death";
   const isContextRoll = purpose === "abilityCheck" || purpose === "attack";
@@ -122,6 +143,9 @@ export default function DiceRoller({
     (entity) => entity.id === selectedEntityId,
   );
   const selectedActor = actors.find((actor) => actor.id === selectedEntityId);
+  const selectedAttack = purpose === "attack" ? selectedActor?.attacks?.find((attack) => attack.id === attackId) : undefined;
+  const missingAttack = purpose === "attack" && Boolean(attackId) && !selectedAttack;
+  const rollAbility = selectedAttack?.ability ?? ability;
   const targetActor = actors.find((actor) => actor.id === targetActorId);
   const saveEffects = conditionSaveEffects(
     !isGeneral && !ignoreConditionRules ? selectedActor?.conditions ?? [] : [],
@@ -133,7 +157,7 @@ export default function DiceRoller({
     (Number.isFinite(distance) && distance >= 0);
   const rollContext: ConditionRollContext = {
     kind: purpose === "attack" ? "attack" : "abilityCheck",
-    ability, requiresSight, requiresHearing, sourceVisible,
+    ability: rollAbility, requiresSight, requiresHearing, sourceVisible,
     distance: purpose === "attack" && targetActor ? distance : undefined,
   };
   const contextEffects = conditionRollEffects(
@@ -163,18 +187,18 @@ export default function DiceRoller({
   const bonusCountValue = Number(bonusCount);
   const validBonus = bonusDie === "none" || (Number.isInteger(bonusCountValue) &&
     bonusCountValue >= 1 && bonusCountValue <= MAX_DICE_COUNT);
-  const abilityModifier = selectedActor ? Math.floor((selectedActor.abilityScores[ability] - 10) / 2) : 0;
+  const abilityModifier = selectedActor ? Math.floor((selectedActor.abilityScores[rollAbility] - 10) / 2) : 0;
   const appliesProficiency = selectedActor && (isContextRoll ? proficient :
     purpose === "saving" && selectedActor.savingThrows.includes(ability));
   const baseModifier = !isGeneral && !isDeathSave && selectedActor
-    ? isContextRoll ? abilityModifier + (proficient ? selectedActor.proficiencyBonus : 0)
+    ? isContextRoll ? selectedAttack?.attackBonus ?? (abilityModifier + (proficient ? selectedActor.proficiencyBonus : 0))
       : savingThrowModifier(selectedActor, ability)
     : 0;
   const maxDiceTotal = isGeneral ? count * Number(diceSize) : 20 +
     (bonusDie === "none" ? 0 : bonusCountValue * Number(bonusDie));
   const safeTotal = Number.isSafeInteger(modifierValue + baseModifier + maxDiceTotal) &&
     Number.isSafeInteger(modifierValue + baseModifier - maxDiceTotal);
-  const canRoll = !isRolling && !combatBusy && !ambiguousSave &&
+  const canRoll = !isRolling && !combatBusy && !ambiguousSave && !missingAttack &&
     (!selectedPendingId || Boolean(selectedPending)) && (isGeneral
     ? isCountValid && isModifierValid && safeTotal
     : Boolean(selectedActor && onActorRoll &&
@@ -197,10 +221,10 @@ export default function DiceRoller({
         ? { dieType: Number(bonusDie), count: bonusCountValue, sign: bonusSign === "add" ? 1 : -1 }
         : undefined,
     });
-    const abilityLabel = abilities.find((item) => item.value === ability)?.label ?? ability;
+    const abilityLabel = abilities.find((item) => item.value === rollAbility)?.label ?? rollAbility;
     const label = isGeneral ? undefined : isDeathSave
       ? "Death saving throw"
-      : purpose === "attack" ? `${abilityLabel} attack roll${targetActor ? ` against ${targetActor.name}` : ""}`
+      : purpose === "attack" ? `${selectedAttack?.name ?? abilityLabel} attack roll${targetActor ? ` against ${targetActor.name}` : ""}`
       : `${abilityLabel} ${purpose === "abilityCheck" ? "ability check" : "saving throw"}${effectiveDc === "" ? "" : ` vs DC ${Number(effectiveDc)}`}`;
     const recordedResult = rollEntity
       ? {
@@ -225,6 +249,7 @@ export default function DiceRoller({
             },
           } : {}),
           ...(!isGeneral && ignoreConditionRules ? { conditionOverride: true } : {}),
+          ...(selectedAttack ? { attackActionSnapshot: { ...selectedAttack } } : {}),
           label,
           entityId: rollEntity.id,
           entityName: rollEntity.name,
@@ -271,6 +296,32 @@ export default function DiceRoller({
     }
     if (rollerMode === "animated" && !recordedResult.automaticFailure) {
       setAnimationResult(recordedResult);
+    }
+  }
+
+  async function handleDamageRoll() {
+    if (!selectedAttack || !selectedActor || !onActorRoll || isRolling || combatBusy || rolling.current) return;
+    rolling.current = true;
+    setIsRolling(true);
+    try {
+      const result = {
+        ...rollMultipleDice({ dieType: selectedAttack.damageDie, count: selectedAttack.damageDiceCount, modifier: selectedAttack.damageBonus }),
+        isCritSuccess: false, isCritFailure: false,
+        label: `${selectedAttack.name} damage${selectedAttack.damageType ? ` (${selectedAttack.damageType})` : ""}`,
+        entityId: selectedActor.id, entityName: selectedActor.name, entityType: selectedActor.kind,
+        attackActionSnapshot: { ...selectedAttack },
+      };
+      if (!await onActorRoll(selectedActor.id, result, false)) return;
+      setLastResult(result);
+      setResultSummary("");
+      if (history === undefined) setLocalHistory((previous) => [result, ...previous].slice(0, MAX_ROLL_HISTORY));
+      if (rollerMode === "animated") setAnimationResult(result);
+    } catch (error) {
+      console.error("Failed to record damage roll:", error);
+      notifications.show({ color: "red", title: "Damage roll not recorded", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      rolling.current = false;
+      setIsRolling(false);
     }
   }
 
@@ -383,6 +434,7 @@ export default function DiceRoller({
                 setRequiresHearing(false);
                 setSourceVisible(false);
                 setSelectedPendingId(null);
+                setAttackId(null);
                 setPurpose(value);
                 if (value !== "general" && !actors.some((actor) => actor.id === selectedEntityId)) {
                   setSelectedEntityId(null);
@@ -416,7 +468,7 @@ export default function DiceRoller({
               searchable
               value={selectedEntityId}
               disabled={Boolean(selectedPending)}
-              onChange={(value) => { setSelectedEntityId(value); setIgnoreConditionRules(false); }}
+              onChange={(value) => { setSelectedEntityId(value); setAttackId(null); setIgnoreConditionRules(false); }}
               data={actors.map((actor) => ({
                 value: actor.id,
                 label: `${actor.name} (${actor.kind})`,
@@ -433,18 +485,25 @@ export default function DiceRoller({
 
           {(purpose === "saving" || isContextRoll) && (
             <>
+              {purpose === "attack" && selectedActor && (selectedActor.attacks?.length ?? 0) > 0 &&
+                <Select label="Attack action" placeholder="Manual attack" clearable value={attackId}
+                  data={(selectedActor.attacks ?? []).map((attack) => ({ value: attack.id, label: attack.name }))}
+                  onChange={setAttackId} />}
+              {missingAttack && <Text size="xs" c="red">The selected attack no longer exists. Choose the actor again or select another attack.</Text>}
               <Select
                 label="Ability"
                 data={abilities}
-                value={ability}
-                disabled={Boolean(selectedPending)}
+                value={rollAbility}
+                disabled={Boolean(selectedPending || selectedAttack)}
                 allowDeselect={false}
                 onChange={(value) => {
                   const selected = abilities.find((item) => item.value === value);
                   if (selected) { setAbility(selected.value); setIgnoreConditionRules(false); }
                 }}
               />
-              {selectedActor && (
+              {selectedActor && (selectedAttack ? (
+                <Text size="xs" c="dimmed">Attack bonus: {selectedAttack.attackBonus >= 0 ? "+" : ""}{selectedAttack.attackBonus}</Text>
+              ) : (
                 <>
                   <Text size="xs" c="dimmed">
                     {abilities.find((item) => item.value === ability)?.label} modifier: {abilityModifier >= 0 ? "+" : ""}{abilityModifier}
@@ -453,11 +512,16 @@ export default function DiceRoller({
                     Proficiency bonus: {selectedActor.proficiencyBonus >= 0 ? "+" : ""}{selectedActor.proficiencyBonus}
                   </Text>}
                 </>
-              )}
-              {isContextRoll && <Checkbox label="Add proficiency bonus" checked={proficient}
+              ))}
+              {isContextRoll && !selectedAttack && <Checkbox label="Add proficiency bonus" checked={proficient}
                 onChange={(event) => setProficient(event.currentTarget.checked)} />}
             </>
           )}
+
+          {selectedAttack && <Button variant="light" disabled={isRolling || combatBusy || !onActorRoll}
+            onClick={() => void handleDamageRoll()}>
+            Roll {selectedAttack.name} damage ({selectedAttack.damageDiceCount}d{selectedAttack.damageDie}{selectedAttack.damageBonus >= 0 ? "+" : ""}{selectedAttack.damageBonus})
+          </Button>}
 
           {purpose === "attack" && (
             <>
