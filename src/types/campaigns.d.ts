@@ -83,13 +83,46 @@ export interface Spell {
   duration?: string;
   concentration?: boolean;
   ritual?: boolean;
+  attackRoll?: boolean;
   description: string;
+  classes?: string[];
+  categories?: string[];
 }
 
 export interface ActorSpell {
   spellId: string;
   prepared?: boolean;
   notes?: string;
+  definition?: Spell;
+  sourceId?: string;
+  alwaysPrepared?: boolean;
+  spellbook?: boolean;
+}
+
+export interface SpellSlotPool {
+  maximum: number;
+  spent: number;
+}
+
+export interface SpellcastingResources {
+  standard: SpellSlotPool[];
+  pact?: { level: number; slots: SpellSlotPool };
+  concentration?: { spellId: string; spellName: string };
+}
+
+export interface SpellcastingSource {
+  id: string;
+  name: string;
+  ability: AbilityScoreName;
+  classId?: string;
+  attackAdjustment?: number;
+  dcAdjustment?: number;
+}
+
+export interface ActorSpellcasting {
+  sources: SpellcastingSource[];
+  resources: SpellcastingResources;
+  autoSlots?: boolean;
 }
 
 export interface ConditionSaveRule {
@@ -180,6 +213,7 @@ export interface ActorBase {
   skills: SkillName[];
   inventory: InventoryItem[];
   spells: ActorSpell[];
+  spellcasting?: ActorSpellcasting;
   conditions: Condition[];
   creatureType?: string;
   skillBonuses?: Partial<Record<SkillName, number>>;
