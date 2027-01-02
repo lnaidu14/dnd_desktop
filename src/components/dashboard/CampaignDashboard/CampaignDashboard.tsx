@@ -39,6 +39,7 @@ import {
   NumberInput,
   ScrollArea,
   Select,
+  SegmentedControl,
   Stack,
   Tabs,
   Textarea,
@@ -61,7 +62,9 @@ import { dropSceneToken, placeActorToken } from "@/utils/sceneTokens";
 import { conditionRollSnapshotMatches, conditionSnapshotMatches } from "@/utils/conditions";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import CreatureLibrary from "./CreatureLibrary";
+import ClassLibrary from "./ClassLibrary";
 import { creatureLibraryStorage } from "@/utils/creatureLibraryStorage";
+import { classLibraryStorage } from "@/utils/classLibraryStorage";
 import { toCreatureTemplate } from "@/utils/creatureLibrary";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
@@ -99,6 +102,7 @@ export function CampaignDashboard({
     "scenes" | "actors" | "library" | "dice" | "settings"
   >("scenes");
   const [isCombatMode, setIsCombatMode] = useState(false);
+  const [librarySection, setLibrarySection] = useState("creatures");
   const combatModeRef = useRef(false);
   const [mapGeneration, setMapGeneration] = useState(0);
   const saveQueue = useRef(new CampaignSaveQueue(campaign));
@@ -1178,6 +1182,7 @@ export function CampaignDashboard({
                         onDeleteActor={handleDeleteActor}
                         onPlaceActor={handlePlaceActor}
                         onSaveTemplate={handleSaveTemplate}
+                        classStore={classLibraryStorage}
                         onRollAttack={(actorId, attackId) => {
                           setAttackRequest({ actorId, attackId });
                           setActiveTab("dice");
@@ -1186,7 +1191,11 @@ export function CampaignDashboard({
                     </Tabs.Panel>
 
                     <Tabs.Panel value="library" h="100%" keepMounted={false}>
-                      <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
+                      <Stack h="100%" gap="xs">
+                      <SegmentedControl mx="sm" value={librarySection} onChange={setLibrarySection}
+                        data={[{ value: "creatures", label: "Creatures" }, { value: "classes", label: "Classes" }]} />
+                      <Box flex={1} mih={0}>
+                      {librarySection === "creatures" ? <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
                         onAddActor={async (actor) => {
                           const added = await handleCreateActor(actor, false);
                           if (added) {
@@ -1194,7 +1203,9 @@ export function CampaignDashboard({
                             setActiveTab("actors");
                           }
                           return added;
-                        }} />
+                        }} /> : <ClassLibrary store={classLibraryStorage} />}
+                      </Box>
+                      </Stack>
                     </Tabs.Panel>
 
                     {/* =========================

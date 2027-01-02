@@ -132,6 +132,34 @@ export interface AttackAction {
   description?: string;
 }
 
+export interface ClassFeature {
+  id: string;
+  name: string;
+  level: number;
+  description: string;
+}
+
+export interface SubclassDefinition {
+  id: string;
+  name: string;
+  features: ClassFeature[];
+}
+
+export interface ClassDefinition {
+  id: string;
+  name: string;
+  description: string;
+  features: ClassFeature[];
+  subclasses: SubclassDefinition[];
+}
+
+export interface CharacterClass {
+  definition: ClassDefinition;
+  level: number;
+  subclassId?: string;
+  notes?: string;
+}
+
 export interface ActorBase {
   id: string;
   name: string;
@@ -163,6 +191,7 @@ export interface Character extends ActorBase {
   playerName?: string;
   className: string;
   level: number;
+  classes?: CharacterClass[];
   race: string;
   alignment: Alignment;
   background?: string;

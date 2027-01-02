@@ -4,7 +4,8 @@ import { MantineProvider } from "@mantine/core";
 import { vi } from "vitest";
 import { useState } from "react";
 import CharacterManager from "./CharacterManager";
-import type { Character, Token } from "@/types/campaigns";
+import type { Character, Monster, Token } from "@/types/campaigns";
+import { EXAMPLE_CLASSES } from "@/utils/classLibrary";
 
 const importedToken: Token = {
   id: "token-imported",
@@ -761,5 +762,53 @@ describe("CharacterManager", () => {
 
     expect(props.onSelectActor).toHaveBeenCalledWith(actor.id);
     expect(screen.getByText("Ability scores")).toBeInTheDocument();
+  });
+
+  test("preserves class progression when editing other character fields", async () => {
+    const user = userEvent.setup();
+    const actor: Character = {
+      id: "hero", name: "Hero", kind: "character", race: "Human", className: "Fighter", level: 2, alignment: "Unaligned",
+      classes: [{ definition: structuredClone(EXAMPLE_CLASSES[0]), level: 2, notes: "Archery" }],
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      hitPoints: { current: 10, maximum: 10 }, armorClass: 10, initiativeBonus: 0, speed: 30, proficiencyBonus: 2,
+      savingThrows: [], skills: [], inventory: [], spells: [], conditions: [],
+    };
+    const props = renderManager({ actors: [actor] });
+    await user.click(await screen.findByRole("button", { name: "Edit actor" }));
+    expect(await screen.findByRole("textbox", { name: "Class" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Level" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(props.onUpdateActor).toHaveBeenCalledWith(expect.objectContaining({ classes: actor.classes, className: "Fighter", level: 2 }));
+  });
+
+  test("shows only the selected character's progression and no class controls for monsters", async () => {
+    const user = userEvent.setup();
+    const aria: Character = {
+      id: "aria", name: "Aria", kind: "character", race: "Elf", className: "Cleric", level: 1, alignment: "Unaligned",
+      classes: [{ definition: structuredClone(EXAMPLE_CLASSES.find((entry) => entry.name === "Cleric")!), level: 1 }],
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      hitPoints: { current: 10, maximum: 10 }, armorClass: 10, initiativeBonus: 0, speed: 30, proficiencyBonus: 2,
+      savingThrows: [], skills: [], inventory: [], spells: [], conditions: [],
+    };
+    const other: Character = { ...aria, id: "other", name: "Other", className: "Ranger", classes: undefined };
+    const monster: Monster = { ...other, id: "goblin", name: "Gnoblin", kind: "monster", size: "Small", challengeRating: "1" };
+    const props = renderManager({
+      actors: [aria, other, monster],
+      classStore: { load: async () => structuredClone(EXAMPLE_CLASSES), update: async (change) => change(structuredClone(EXAMPLE_CLASSES)) },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit class progression" }));
+    await user.click(await screen.findByRole("button", { name: "Save progression" }));
+    await waitFor(() => expect(props.onUpdateActor).toHaveBeenCalledWith(expect.objectContaining({ id: "aria", className: "Cleric" })));
+    await user.click(screen.getByRole("button", { name: /Other character/ }));
+    expect(screen.queryByText("Cleric 1")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Class progression")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Set up class progression" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Gnoblin monster/ }));
+    expect(screen.queryByText("Class progression")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /class progression/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Aria character/ }));
+    expect(screen.getAllByRole("button", { name: "Edit class progression" })).toHaveLength(1);
   });
 });

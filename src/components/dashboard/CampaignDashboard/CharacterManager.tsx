@@ -22,6 +22,8 @@ import { useForm } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
 import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
 import AttackActionsEditor from "./AttackActionsEditor";
+import CharacterClasses from "./CharacterClasses";
+import type { ClassLibraryStore } from "./ClassLibrary";
 import { conditionMovementEffects } from "@/utils/conditions";
 import type {
   AbilityScoreName,
@@ -65,6 +67,7 @@ interface CharacterManagerProps {
   onUseTemplate?: (actor: Actor) => Promise<boolean>;
   onSaveTemplate?: (actor: Actor) => Promise<boolean>;
   onRollAttack?: (actorId: string, attackId: string) => void;
+  classStore?: ClassLibraryStore;
 }
 
 interface ActorFormValues {
@@ -220,6 +223,7 @@ export default function CharacterManager({
   onUseTemplate,
   onSaveTemplate,
   onRollAttack,
+  classStore,
 }: CharacterManagerProps) {
   const [formOpened, setFormOpened] = useState(false);
   const [editingActorId, setEditingActorId] = useState<string | null>(null);
@@ -504,6 +508,8 @@ export default function CharacterManager({
             race: values.race.trim(),
             className: values.className.trim(),
             level: values.level,
+            classes: (existingActor?.kind === "character" ? existingActor.classes :
+              sourceActor?.kind === "character" ? structuredClone(sourceActor.classes) : undefined),
             background: values.background.trim() || undefined,
             alignment: values.alignment,
           } satisfies Character)
@@ -785,6 +791,8 @@ export default function CharacterManager({
                       <Badge variant="light">{selectedActor.faction}</Badge>
                     )}
                   </Group>
+                  {selectedActor.kind === "character" && classStore &&
+                    <CharacterClasses key={`classes-${selectedActor.id}`} actor={selectedActor} store={classStore} onUpdateActor={onUpdateActor} />}
                   <SimpleGrid cols={2} spacing="xs">
                     <Text size="sm">
                       HP: {selectedActor.hitPoints.current}/
@@ -889,7 +897,7 @@ export default function CharacterManager({
                     </Group>
                     {attack.description && <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{attack.description}</Text>}
                   </Stack>)}
-                  {!libraryMode && <ConditionManager key={selectedActor.id} actor={selectedActor} onUpdateActor={onUpdateActor} />}
+                  {!libraryMode && <ConditionManager key={`conditions-${selectedActor.id}`} actor={selectedActor} onUpdateActor={onUpdateActor} />}
                   {onUseTemplate && <Button size="xs" onClick={() => void onUseTemplate(selectedActor)}>Add to campaign</Button>}
                   {onSaveTemplate && selectedActor.kind !== "character" && <>
                     <Button size="xs" variant="light" onClick={() => void onSaveTemplate(selectedActor)}>Save to library</Button>
@@ -1022,6 +1030,7 @@ export default function CharacterManager({
                   <TextInput
                     label="Class"
                     placeholder="e.g. Ranger"
+                    disabled={actors.some((actor) => actor.id === (editingActorId ?? duplicatingActorId) && actor.kind === "character" && Boolean(actor.classes?.length))}
                     {...form.getInputProps("className")}
                   />
                   <NumberInput
@@ -1029,6 +1038,7 @@ export default function CharacterManager({
                     min={1}
                     max={20}
                     allowDecimal={false}
+                    disabled={actors.some((actor) => actor.id === (editingActorId ?? duplicatingActorId) && actor.kind === "character" && Boolean(actor.classes?.length))}
                     value={form.values.level}
                     onChange={(value) =>
                       form.setFieldValue("level", Number(value))
