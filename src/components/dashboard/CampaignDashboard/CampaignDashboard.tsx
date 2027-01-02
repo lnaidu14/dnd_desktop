@@ -41,6 +41,7 @@ import {
   Select,
   SegmentedControl,
   Stack,
+  Switch,
   Tabs,
   Textarea,
   Text,
@@ -65,9 +66,11 @@ import CharacterManager from "@/components/dashboard/CampaignDashboard/Character
 import CreatureLibrary from "./CreatureLibrary";
 import ClassLibrary from "./ClassLibrary";
 import SpellLibrary from "./SpellLibrary";
+import ItemLibrary from "./ItemLibrary";
 import { creatureLibraryStorage } from "@/utils/creatureLibraryStorage";
 import { classLibraryStorage } from "@/utils/classLibraryStorage";
 import { spellLibraryStorage } from "@/utils/spellLibraryStorage";
+import { itemLibraryStorage } from "@/utils/itemLibraryStorage";
 import { syncActorSpellDefinitions } from "@/utils/spellLibrary";
 import { toCreatureTemplate } from "@/utils/creatureLibrary";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
@@ -1213,6 +1216,8 @@ export function CampaignDashboard({
                         onSaveTemplate={handleSaveTemplate}
                         classStore={classLibraryStorage}
                         spellStore={spellLibraryStorage}
+                        itemStore={itemLibraryStorage}
+                        includeCoinWeight={campaign.includeCoinWeight !== false}
                         campaignSpells={campaign.spells}
                         onRollSpellAttack={(actorId, spell, source) => {
                           setSpellAttackRequest({ actorId, spellName: spell.name, ability: source.ability, adjustment: source.attackAdjustment ?? 0 });
@@ -1228,7 +1233,7 @@ export function CampaignDashboard({
                     <Tabs.Panel value="library" h="100%" keepMounted={false}>
                       <Stack h="100%" gap="xs">
                       <SegmentedControl mx="sm" value={librarySection} onChange={setLibrarySection}
-                        data={[{ value: "creatures", label: "Creatures" }, { value: "classes", label: "Classes" }, { value: "spells", label: "Spells" }]} />
+                        data={[{ value: "creatures", label: "Creatures" }, { value: "classes", label: "Classes" }, { value: "spells", label: "Spells" }, { value: "items", label: "Items" }]} />
                       <Box flex={1} mih={0}>
                       {librarySection === "creatures" ? <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
                         onAddActor={async (actor) => {
@@ -1238,7 +1243,9 @@ export function CampaignDashboard({
                             setActiveTab("actors");
                           }
                           return added;
-                        }} /> : librarySection === "classes" ? <ClassLibrary store={classLibraryStorage} /> : <SpellLibrary store={spellLibraryStorage} onLibraryChange={syncActorSpells} />}
+                        }} /> : librarySection === "classes" ? <ClassLibrary store={classLibraryStorage} />
+                        : librarySection === "spells" ? <SpellLibrary store={spellLibraryStorage} onLibraryChange={syncActorSpells} />
+                        : <ItemLibrary store={itemLibraryStorage} />}
                       </Box>
                       </Stack>
                     </Tabs.Panel>
@@ -1273,6 +1280,15 @@ export function CampaignDashboard({
                     <Tabs.Panel value="settings" h="100%">
                       <ScrollArea h="100%">
                         <Stack gap="md" p="sm">
+                          <Switch
+                            label="Include coins in carried weight"
+                            description="Applies to this campaign. Fifty coins weigh 1 lb."
+                            checked={campaign.includeCoinWeight !== false}
+                            onChange={(event) => {
+                              const includeCoinWeight = event.currentTarget.checked;
+                              void saveAndEmit((current) => ({ ...current, includeCoinWeight }));
+                            }}
+                          />
                           <Stack gap="xs">
                             <Text fw={600}>Campaign saves and backup</Text>
                             <Text size="sm" c="dimmed">

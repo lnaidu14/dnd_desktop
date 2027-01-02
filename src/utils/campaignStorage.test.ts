@@ -191,6 +191,38 @@ function makeCampaign(id = "campaign-1"): Campaign {
 }
 
 describe("campaign storage", () => {
+  test("preserves inventory, equipped items, and currency across a save and reload", async () => {
+    const { fileSystem } = createMemoryFileSystem();
+    const storage = createCampaignStorage(fileSystem, async (path) => path);
+    const campaign = makeCampaign();
+    const inventory = [
+      {
+        id: "shield-1",
+        name: "Shield",
+        quantity: 1,
+        weight: 6,
+        categories: ["armor" as const],
+        equipment: { kind: "shield" as const, bonus: 2 },
+        equipped: true,
+        slot: "off-hand" as const,
+      },
+    ];
+    const currency = { copper: 2, silver: 4, electrum: 0, gold: 15, platinum: 1 };
+    campaign.actors[0].inventory = inventory;
+    campaign.actors[0].currency = currency;
+    campaign.actors[0].equipmentArmorClass = { manual: 14 };
+    campaign.includeCoinWeight = false;
+
+    await storage.save(campaign);
+    const loaded = await storage.load(campaign.id);
+
+    expect(loaded?.actors[0].inventory).toEqual(inventory);
+    expect(loaded?.actors[0].currency).toEqual(currency);
+    expect(loaded?.actors[0].equipmentArmorClass).toEqual({ manual: 14 });
+    expect(loaded?.actors[0].armorClass).toBe(15);
+    expect(loaded?.includeCoinWeight).toBe(false);
+  });
+
   test("writes current collections at the campaign root and reloads them", async () => {
     const { fileSystem, files } = createMemoryFileSystem();
     const storage = createCampaignStorage(

@@ -63,6 +63,7 @@ interface CampaignManifest {
   description?: string;
   updatedAt?: string;
   activeSceneId?: string;
+  includeCoinWeight?: boolean;
   collections: CampaignCollections;
   assetsDirectory: "assets";
 }
@@ -210,6 +211,7 @@ function makeManifest(campaign: Campaign): CampaignManifest {
     description: campaign.description,
     updatedAt: campaign.updatedAt,
     activeSceneId: campaign.activeSceneId,
+    includeCoinWeight: campaign.includeCoinWeight,
     collections: { ...COLLECTION_FILES },
     assetsDirectory: "assets",
   };
@@ -401,6 +403,9 @@ function parseManifest(value: unknown, expectedId: string): CampaignManifest {
   if (value.assetsDirectory !== "assets") {
     throw new TypeError('Campaign manifest assetsDirectory must be "assets".');
   }
+  if (value.includeCoinWeight !== undefined && typeof value.includeCoinWeight !== "boolean") {
+    throw new TypeError("Campaign coin weight setting must be a boolean.");
+  }
 
   return {
     formatVersion: value.formatVersion,
@@ -412,6 +417,7 @@ function parseManifest(value: unknown, expectedId: string): CampaignManifest {
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : undefined,
     activeSceneId:
       typeof value.activeSceneId === "string" ? value.activeSceneId : undefined,
+    includeCoinWeight: value.includeCoinWeight,
     collections,
     assetsDirectory: "assets",
   };
@@ -527,6 +533,7 @@ async function hydrateCampaign(
     schemaVersion: manifest.schemaVersion,
     updatedAt: manifest.updatedAt,
     activeSceneId: manifest.activeSceneId,
+    includeCoinWeight: manifest.includeCoinWeight,
     scenes,
     actors: normalizedActors,
     spells: readArray(collections.spells, manifest.collections.spells),

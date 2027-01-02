@@ -103,6 +103,18 @@ function makeCampaignWithActor() {
   });
 }
 
+test("recalculates automatic equipment AC when an actor's Dexterity changes", () => {
+  const campaign = makeCampaignWithActor();
+  const actor = {
+    ...campaign.actors[0],
+    equipmentArmorClass: { manual: 12 },
+    abilityScores: { ...campaign.actors[0].abilityScores, dexterity: 16 },
+  };
+  const updated = updateCampaignActor(campaign, actor).actors[0];
+  expect(updated.armorClass).toBe(13);
+  expect(updated.equipmentArmorClass).toEqual({ manual: 12 });
+});
+
 describe("saving throws and death", () => {
   test("defaults essential by kind and calculates proficient and negative modifiers", () => {
     const npc = makeCampaignWithActor().actors[0];

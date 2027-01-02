@@ -1,6 +1,7 @@
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
 import type { SpellAttackRequest } from "@/components/dashboard/DiceRoller/DiceRoller";
 import { useRef, useState } from "react";
+import { Switch } from "@mantine/core";
 import type { Actor, Character } from "@/types/campaigns";
 import type { DiceRollResult } from "@/utils/dice";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
@@ -13,11 +14,14 @@ import ClassLibrary from "@/components/dashboard/CampaignDashboard/ClassLibrary"
 import SpellLibrary from "@/components/dashboard/CampaignDashboard/SpellLibrary";
 import CharacterClasses from "@/components/dashboard/CampaignDashboard/CharacterClasses";
 import ActorSpells from "@/components/dashboard/CampaignDashboard/ActorSpells";
+import ActorInventory from "@/components/dashboard/CampaignDashboard/ActorInventory";
+import ItemLibrary from "@/components/dashboard/CampaignDashboard/ItemLibrary";
 import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
 import { EXAMPLE_CLASSES } from "@/utils/classLibrary";
 import { SPELL_PRESETS_2014, syncActorSpellDefinitions } from "@/utils/spellLibrary";
+import { EXAMPLE_ITEMS } from "@/utils/itemLibrary";
 import type { CreatureTemplate } from "@/utils/creatureLibrary";
-import type { ClassDefinition, Spell, SpellcastingSource } from "@/types/campaigns";
+import type { ClassDefinition, ItemDefinition, Spell, SpellcastingSource } from "@/types/campaigns";
 
 const demoActor: Character = {
   id: "demo-hero",
@@ -57,6 +61,8 @@ export default function Playground() {
   const [showLibrary, setShowLibrary] = useState(false);
   const [showClassLibrary, setShowClassLibrary] = useState(false);
   const [showSpellLibrary, setShowSpellLibrary] = useState(false);
+  const [showItemLibrary, setShowItemLibrary] = useState(false);
+  const [includeCoinWeight, setIncludeCoinWeight] = useState(true);
   const [spellAttackRequest, setSpellAttackRequest] = useState<SpellAttackRequest | null>(null);
   const [libraryStore] = useState(() => {
     let entries: CreatureTemplate[] = structuredClone(EXAMPLE_CREATURES);
@@ -83,6 +89,16 @@ export default function Playground() {
     return {
       load: async () => structuredClone(entries),
       update: async (change: (current: Spell[]) => Spell[]) => {
+        entries = change(structuredClone(entries));
+        return structuredClone(entries);
+      },
+    };
+  });
+  const [itemStore] = useState(() => {
+    let entries: ItemDefinition[] = structuredClone(EXAMPLE_ITEMS);
+    return {
+      load: async () => structuredClone(entries),
+      update: async (change: (current: ItemDefinition[]) => ItemDefinition[]) => {
         entries = change(structuredClone(entries));
         return structuredClone(entries);
       },
@@ -178,11 +194,19 @@ export default function Playground() {
           setTarget((current) => syncActorSpellDefinitions(current, spells));
           return true;
         }} /></div>}
+        <button type="button" onClick={() => setShowItemLibrary((current) => !current)}>
+          {showItemLibrary ? "Hide item library" : "Show item library"}
+        </button>
+        {showItemLibrary && <div style={{ height: 600 }}><ItemLibrary store={itemStore} playground /></div>}
+        <Switch label="Include coins in carried weight (playground)" checked={includeCoinWeight}
+          onChange={(event) => setIncludeCoinWeight(event.currentTarget.checked)} />
         {actor.kind === "character" && <CharacterClasses actor={actor} store={classStore}
           onUpdateActor={async (updated) => { setActor(updated); return true; }} />}
         <ActorSpells key={`spells-${actor.id}`} actor={actor} store={spellStore}
           onUpdateActor={async (updated) => { setActor(updated); return true; }}
           onRollSpellAttack={requestSpellAttack} />
+        <ActorInventory key={`inventory-${actor.id}`} actor={actor} store={itemStore} playground
+          includeCoinWeight={includeCoinWeight} onUpdateActor={async (updated) => { setActor(updated); return true; }} />
         <section aria-label="Demo Hero conditions">
           <ConditionManager actor={actor} onUpdateActor={async (updated) => { setActor(updated); return true; }} initiallyOpen />
         </section>
@@ -192,6 +216,8 @@ export default function Playground() {
           <button type="button" disabled={showCombatDemo} onClick={() => setTarget(demoTarget)}>Reset to default test target</button>
           <ActorSpells key={`spells-${target.id}`} actor={target} store={spellStore}
             onUpdateActor={async (updated) => { setTarget(updated); return true; }} onRollSpellAttack={requestSpellAttack} />
+          <ActorInventory key={`inventory-${target.id}`} actor={target} store={itemStore} playground
+            includeCoinWeight={includeCoinWeight} onUpdateActor={async (updated) => { setTarget(updated); return true; }} />
           <section aria-label={`${target.name} conditions`}>
             <ConditionManager actor={target} onUpdateActor={async (updated) => { setTarget(updated); return true; }} />
           </section>

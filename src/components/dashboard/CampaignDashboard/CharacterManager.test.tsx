@@ -80,6 +80,28 @@ async function chooseActorType(
 }
 
 describe("CharacterManager", () => {
+  test("preserves manual AC and recalculates automatic AC when editing Dexterity", async () => {
+    const actor: Character = {
+      id: "aria", name: "Aria", kind: "character", race: "Elf", className: "Ranger",
+      level: 1, alignment: "Unaligned",
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 10, charisma: 10 },
+      hitPoints: { current: 8, maximum: 8 }, armorClass: 10, equipmentArmorClass: { manual: 17 },
+      speed: 30, initiativeBonus: 0, proficiencyBonus: 2, savingThrows: [], skills: [],
+      inventory: [], spells: [], conditions: [],
+    };
+    const props = renderManager({ actors: [actor] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit actor" }));
+    const dexterity = screen.getByRole("textbox", { name: "Dexterity" });
+    expect(screen.getByRole("textbox", { name: /Manual armor class/ })).toHaveValue("17");
+    await user.click(dexterity);
+    await user.keyboard("{Control>}a{/Control}16");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(props.onUpdateActor).toHaveBeenCalledWith(expect.objectContaining({
+      armorClass: 13, equipmentArmorClass: { manual: 17 },
+    })));
+  });
+
   test("separates actor progression, spellcasting, statistics, attacks, and effects", () => {
     const actor: Character = {
       id: "aria", name: "Aria", kind: "character", race: "Elf", className: "Cleric",
@@ -555,7 +577,8 @@ describe("CharacterManager", () => {
       proficiencyBonus: 2,
       savingThrows: [],
       skills: [],
-      inventory: [{ id: "item-1", name: "Bow", quantity: 1 }],
+      inventory: [{ id: "item-1", name: "Bow", quantity: 1, equipment: { kind: "weapon", hands: 2 } }],
+      currency: { copper: 0, silver: 4, electrum: 0, gold: 12, platinum: 0 },
       spells: [],
       conditions: [],
     };
@@ -573,6 +596,7 @@ describe("CharacterManager", () => {
         id: character.id,
         name: "Aria Moon",
         inventory: character.inventory,
+        currency: character.currency,
         kind: "character",
         deathSaves: character.deathSaves,
       }),
@@ -600,7 +624,8 @@ describe("CharacterManager", () => {
         charisma: 8,
       },
       hitPoints: { current: 12, maximum: 24, temporary: 5 },
-      armorClass: 15,
+      armorClass: 13,
+      equipmentArmorClass: { manual: 15 },
       speed: 30,
       initiativeBonus: 3,
       proficiencyBonus: 2,
@@ -608,7 +633,8 @@ describe("CharacterManager", () => {
       skills: [],
       imageUrl: "asset://aria.png",
       tokenImagePath: "tokens/aria.png",
-      inventory: [{ id: "item-1", name: "Bow", quantity: 1 }],
+      inventory: [{ id: "item-1", name: "Bow", quantity: 1, equipment: { kind: "weapon", hands: 2 } }],
+      currency: { copper: 0, silver: 4, electrum: 0, gold: 12, platinum: 0 },
       spells: [{ spellId: "spell-1", prepared: true }],
       spellcasting: {
         sources: [{ id: "ranger", name: "Ranger", ability: "wisdom" }],
@@ -655,6 +681,9 @@ describe("CharacterManager", () => {
       tokenImagePath: character.tokenImagePath,
       spells: character.spells,
       spellcasting: character.spellcasting,
+      currency: character.currency,
+      armorClass: 13,
+      equipmentArmorClass: { manual: 15 },
       conditions: [],
     });
     if (duplicate.kind === "character") {
@@ -665,6 +694,8 @@ describe("CharacterManager", () => {
       quantity: 1,
     });
     expect(duplicate.inventory[0].id).not.toBe(character.inventory[0].id);
+    expect(duplicate.inventory[0].equipment).not.toBe(character.inventory[0].equipment);
+    expect(duplicate.currency).not.toBe(character.currency);
     expect(duplicate.spellcasting).not.toBe(character.spellcasting);
     expect(placeOnScene).toBe(true);
   });
