@@ -26,6 +26,7 @@ import {
 } from "@/utils/campaignStorage";
 import { MapGrid } from "@/components/dashboard/MapGrid/MapGrid";
 import { appDataDir, join } from "@tauri-apps/api/path";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { DragDropProvider, DragOverlay } from "@dnd-kit/react";
 import {
@@ -463,6 +464,19 @@ export function CampaignDashboard({
       console.error("Failed to load campaign saves:", error);
       notifications.show({
         title: "Campaign saves could not be loaded",
+        message: error instanceof Error ? error.message : String(error),
+        color: "red",
+      });
+    }
+  }
+
+  async function handleOpenAppData() {
+    try {
+      await openPath(await appDataDir());
+    } catch (error) {
+      console.error("Failed to open app data folder:", error);
+      notifications.show({
+        title: "App data folder could not be opened",
         message: error instanceof Error ? error.message : String(error),
         color: "red",
       });
@@ -1329,6 +1343,20 @@ export function CampaignDashboard({
                               onClick={() => void handleExportCampaign()}
                             >
                               Export campaign ZIP
+                            </Button>
+                          </Stack>
+
+                          <Stack gap="xs">
+                            <Text fw={600}>App data</Text>
+                            <Text size="sm" c="dimmed">
+                              Contains all campaigns, shared libraries, and app
+                              settings.
+                            </Text>
+                            <Button
+                              variant="default"
+                              onClick={() => void handleOpenAppData()}
+                            >
+                              Browse Local Files
                             </Button>
                           </Stack>
 

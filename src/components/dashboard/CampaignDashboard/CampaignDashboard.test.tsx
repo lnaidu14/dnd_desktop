@@ -1,4 +1,5 @@
 import { MantineProvider } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
@@ -7,7 +8,14 @@ import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
 import { CampaignDashboard } from "./CampaignDashboard";
 
 const spellStore = vi.hoisted(() => ({ load: vi.fn(), update: vi.fn() }));
+const native = vi.hoisted(() => ({ appDataDir: vi.fn(), openPath: vi.fn() }));
 vi.mock("@/utils/spellLibraryStorage", () => ({ spellLibraryStorage: spellStore }));
+
+vi.mock("@tauri-apps/api/path", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tauri-apps/api/path")>(),
+  appDataDir: native.appDataDir,
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: native.openPath }));
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppData: 14 },
@@ -52,6 +60,35 @@ test("saves the campaign's coin weight preference", async () => {
   expect(setting).toBeChecked();
   await user.click(setting);
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ includeCoinWeight: false })));
+});
+
+test("opens the app data folder from settings", async () => {
+  const folder = "C:\\Users\\Tester\\AppData\\Roaming\\com.lala.dnd-desktop";
+  native.appDataDir.mockResolvedValue(folder);
+  native.openPath.mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={campaign} onUpdateCampaign={vi.fn()}
+    onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  await user.click(screen.getByRole("button", { name: "Browse Local Files" }));
+  await waitFor(() => expect(native.openPath).toHaveBeenCalledWith(folder));
+});
+
+test("reports errors opening the app data folder", async () => {
+  native.appDataDir.mockResolvedValue("C:\\app-data");
+  native.openPath.mockRejectedValue(new Error("Access denied"));
+  const notification = vi.spyOn(notifications, "show");
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={campaign} onUpdateCampaign={vi.fn()}
+    onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  await user.click(screen.getByRole("button", { name: "Browse Local Files" }));
+  await waitFor(() => expect(notification).toHaveBeenCalledWith(expect.objectContaining({
+    title: "App data folder could not be opened", message: "Access denied",
+  })));
+  notification.mockRestore();
+  error.mockRestore();
 });
 
 test("labels the NPC and monster library as Actors", async () => {
