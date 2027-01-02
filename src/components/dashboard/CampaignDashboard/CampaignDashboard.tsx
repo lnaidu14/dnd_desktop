@@ -6,7 +6,7 @@ import {
   writeFile,
 } from "@tauri-apps/plugin-fs";
 import { open, confirm, save as saveFile } from "@tauri-apps/plugin-dialog";
-import { Actor, Campaign, Scene, Token } from "@/types/campaigns";
+import { Actor, Campaign, Scene, Spell, Token } from "@/types/campaigns";
 import {
   saveMapAsset,
   getAssetUrl,
@@ -58,13 +58,17 @@ import { notifications } from "@mantine/notifications";
 import { DragTokenPreview } from "@/components/campaigns/DragTokenPreview/DragTokenPreview";
 import { useForm } from "@mantine/form";
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
+import type { SpellAttackRequest } from "@/components/dashboard/DiceRoller/DiceRoller";
 import { dropSceneToken, placeActorToken } from "@/utils/sceneTokens";
 import { conditionRollSnapshotMatches, conditionSnapshotMatches } from "@/utils/conditions";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import CreatureLibrary from "./CreatureLibrary";
 import ClassLibrary from "./ClassLibrary";
+import SpellLibrary from "./SpellLibrary";
 import { creatureLibraryStorage } from "@/utils/creatureLibraryStorage";
 import { classLibraryStorage } from "@/utils/classLibraryStorage";
+import { spellLibraryStorage } from "@/utils/spellLibraryStorage";
+import { syncActorSpellDefinitions } from "@/utils/spellLibrary";
 import { toCreatureTemplate } from "@/utils/creatureLibrary";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
 import type { DiceRollResult } from "@/utils/dice";
@@ -103,6 +107,7 @@ export function CampaignDashboard({
   >("scenes");
   const [isCombatMode, setIsCombatMode] = useState(false);
   const [librarySection, setLibrarySection] = useState("creatures");
+  const [spellRefreshGeneration, setSpellRefreshGeneration] = useState(0);
   const combatModeRef = useRef(false);
   const [mapGeneration, setMapGeneration] = useState(0);
   const saveQueue = useRef(new CampaignSaveQueue(campaign));
@@ -135,6 +140,7 @@ export function CampaignDashboard({
   const [isAddingScene, setIsAddingScene] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [attackRequest, setAttackRequest] = useState<{ actorId: string; attackId: string } | null>(null);
+  const [spellAttackRequest, setSpellAttackRequest] = useState<SpellAttackRequest | null>(null);
   const [activeMapUrl, setActiveMapUrl] = useState<string | null>(null);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedActorId, setSelectedActorId] = useState<string | null>(
@@ -409,6 +415,28 @@ export function CampaignDashboard({
     });
   }
 
+  function syncActorSpells(spells: Spell[]): Promise<boolean> {
+    return saveAndEmit((current) => {
+      const actors = current.actors.map((actor) => syncActorSpellDefinitions(actor, spells));
+      return actors.some((actor, index) => actor !== current.actors[index]) ? { ...current, actors } : current;
+    });
+  }
+
+  useEffect(() => {
+    if (activeTab !== "actors" || !saveQueue.current.getLatest().actors.some((actor) =>
+      actor.spells.some((entry) => entry.definition))) return;
+    let active = true;
+    void spellLibraryStorage.load().then((spells) => {
+      if (active) void syncActorSpells(spells);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      console.error("Failed to refresh actor spells:", error);
+      notifications.show({ color: "red", title: "Actor spells not refreshed",
+        message: error instanceof Error ? error.message : String(error) });
+    });
+    return () => { active = false; };
+  }, [activeTab, campaign.id, spellRefreshGeneration]);
+
   function handleBack() {
     if (leaving.current) return;
     leaving.current = true;
@@ -540,6 +568,7 @@ export function CampaignDashboard({
           : await campaignStorage.restoreManualSave(campaign.id, saveSlot);
         saveQueue.current.replace(restored);
         onCampaignRestored(restored);
+        setSpellRefreshGeneration((generation) => generation + 1);
         if (isCombatMode) {
           combatSaves.reset();
           combatModeRef.current = false;
@@ -1183,6 +1212,12 @@ export function CampaignDashboard({
                         onPlaceActor={handlePlaceActor}
                         onSaveTemplate={handleSaveTemplate}
                         classStore={classLibraryStorage}
+                        spellStore={spellLibraryStorage}
+                        campaignSpells={campaign.spells}
+                        onRollSpellAttack={(actorId, spell, source) => {
+                          setSpellAttackRequest({ actorId, spellName: spell.name, ability: source.ability, adjustment: source.attackAdjustment ?? 0 });
+                          setActiveTab("dice");
+                        }}
                         onRollAttack={(actorId, attackId) => {
                           setAttackRequest({ actorId, attackId });
                           setActiveTab("dice");
@@ -1193,7 +1228,7 @@ export function CampaignDashboard({
                     <Tabs.Panel value="library" h="100%" keepMounted={false}>
                       <Stack h="100%" gap="xs">
                       <SegmentedControl mx="sm" value={librarySection} onChange={setLibrarySection}
-                        data={[{ value: "creatures", label: "Creatures" }, { value: "classes", label: "Classes" }]} />
+                        data={[{ value: "creatures", label: "Creatures" }, { value: "classes", label: "Classes" }, { value: "spells", label: "Spells" }]} />
                       <Box flex={1} mih={0}>
                       {librarySection === "creatures" ? <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
                         onAddActor={async (actor) => {
@@ -1203,7 +1238,7 @@ export function CampaignDashboard({
                             setActiveTab("actors");
                           }
                           return added;
-                        }} /> : <ClassLibrary store={classLibraryStorage} />}
+                        }} /> : librarySection === "classes" ? <ClassLibrary store={classLibraryStorage} /> : <SpellLibrary store={spellLibraryStorage} onLibraryChange={syncActorSpells} />}
                       </Box>
                       </Stack>
                     </Tabs.Panel>
@@ -1225,6 +1260,8 @@ export function CampaignDashboard({
                         pendingSaves={combatSaves.pendingSaves}
                         attackRequest={attackRequest}
                         onAttackRequestHandled={() => setAttackRequest(null)}
+                        spellAttackRequest={spellAttackRequest}
+                        onSpellAttackRequestHandled={() => setSpellAttackRequest(null)}
                         onRequireSaves={combatSaves.turn ? combatSaves.requireSaves : undefined}
                         onCancelRequiredSave={combatSaves.cancelSave}
                       />

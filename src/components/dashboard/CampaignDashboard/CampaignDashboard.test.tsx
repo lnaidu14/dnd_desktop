@@ -1,9 +1,13 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
-import type { Campaign } from "@/types/campaigns";
+import type { Campaign, Spell } from "@/types/campaigns";
+import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
 import { CampaignDashboard } from "./CampaignDashboard";
+
+const spellStore = vi.hoisted(() => ({ load: vi.fn(), update: vi.fn() }));
+vi.mock("@/utils/spellLibraryStorage", () => ({ spellLibraryStorage: spellStore }));
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppData: 14 },
@@ -36,4 +40,48 @@ test("the sidebar can be hidden and reopened with its selected tab", async () =>
   expect(show).toHaveAttribute("aria-controls", "campaign-dashboard-sidebar");
   await user.click(show);
   expect(screen.getByRole("heading", { name: "Dice Roller" })).toBeInTheDocument();
+});
+
+test("editing a library spell updates every linked actor while preserving actor choices", async () => {
+  const spell: Spell = { id: "spell", name: "Test spell", level: 1, description: "Original" };
+  let library = [spell];
+  spellStore.load.mockImplementation(async () => structuredClone(library));
+  spellStore.update.mockImplementation(async (change: (current: Spell[]) => Spell[]) => {
+    library = change(structuredClone(library));
+    return structuredClone(library);
+  });
+  const actors = EXAMPLE_CREATURES.map((actor) => ({
+    ...actor, spells: [{ spellId: spell.id, definition: spell, prepared: true, sourceId: actor.id, notes: "Keep" }],
+  }));
+  const save = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={{ ...campaign, actors }}
+    onUpdateCampaign={save} onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Library" }));
+  await user.click(screen.getByText("Spells"));
+  await user.click(await screen.findByRole("button", { name: "Edit Test spell" }));
+  const dialog = await screen.findByRole("dialog", { name: "Spell details" });
+  const description = within(dialog).getByRole("textbox", { name: "Description" });
+  await user.clear(description);
+  await user.type(description, "Revised");
+  await user.click(within(dialog).getByRole("button", { name: "Save spell" }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  const saved = save.mock.calls[0][0] as Campaign;
+  expect(saved.actors.map((actor) => actor.spells[0])).toEqual(actors.map((actor) => ({
+    ...actor.spells[0], definition: { ...spell, description: "Revised", categories: [] },
+  })));
+});
+
+test("refreshes linked actor spells when returning to the Actors tab", async () => {
+  const spell: Spell = { id: "spell", name: "Test spell", level: 1, description: "Original" };
+  spellStore.load.mockResolvedValue([{ ...spell, description: "Updated" }]);
+  const actor = { ...EXAMPLE_CREATURES[0], spells: [{ spellId: spell.id, definition: spell, prepared: true }] };
+  const save = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={{ ...campaign, actors: [actor] }}
+    onUpdateCampaign={save} onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Actors" }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  const saved = save.mock.calls[0][0] as Campaign;
+  expect(saved.actors[0].spells[0]).toMatchObject({ prepared: true, definition: { description: "Updated" } });
 });

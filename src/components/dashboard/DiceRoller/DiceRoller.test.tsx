@@ -87,6 +87,18 @@ describe("DiceRoller", () => {
     expect(screen.getByText("Roll for Aria (player)")).toBeInTheDocument();
   });
 
+  test("opens a spell attack with its ability, proficiency and adjustment", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const onActorRoll = vi.fn().mockResolvedValue(true);
+    render(<MantineProvider><DiceRoller actors={[character]} onActorRoll={onActorRoll}
+      spellAttackRequest={{ actorId: "aria", spellName: "Fire Bolt", ability: "dexterity", adjustment: 1 }} /></MantineProvider>);
+    expect(await screen.findByText("Spell attack: Fire Bolt")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Roll attack" }));
+    expect(onActorRoll).toHaveBeenCalledWith("aria", expect.objectContaining({
+      label: "Fire Bolt attack roll", modifier: 6, total: 17,
+    }), false);
+  });
+
   test("rolls a selected actor's proficient save with disadvantage and DC", async () => {
     const onActorRoll = vi.fn().mockResolvedValue(true);
     const onRollRecorded = vi.fn();

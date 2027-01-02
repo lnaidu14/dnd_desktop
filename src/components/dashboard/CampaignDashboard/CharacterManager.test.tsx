@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { vi } from "vitest";
@@ -80,6 +80,30 @@ async function chooseActorType(
 }
 
 describe("CharacterManager", () => {
+  test("separates actor progression, spellcasting, statistics, attacks, and effects", () => {
+    const actor: Character = {
+      id: "aria", name: "Aria", kind: "character", race: "Elf", className: "Cleric",
+      level: 1, alignment: "Unaligned",
+      abilityScores: { strength: 10, dexterity: 10, constitution: 10, intelligence: 10, wisdom: 14, charisma: 10 },
+      hitPoints: { current: 8, maximum: 8 }, armorClass: 12, speed: 30,
+      initiativeBonus: 0, proficiencyBonus: 2, savingThrows: [], skills: [], inventory: [],
+      spells: [], conditions: [], attacks: [{ id: "staff", name: "Staff", ability: "strength",
+        attackBonus: 2, damageDiceCount: 1, damageDie: 6, damageBonus: 0 }],
+    };
+    renderManager({
+      actors: [actor],
+      classStore: { load: async () => EXAMPLE_CLASSES, update: async () => EXAMPLE_CLASSES },
+      spellStore: { load: async () => [], update: async () => [] },
+    });
+    expect(within(screen.getByRole("region", { name: "Class progression" })).getByText("Class progression")).toBeInTheDocument();
+    const spells = within(screen.getByRole("region", { name: "Spellcasting" }));
+    expect(spells.getByRole("button", { name: "Add spell" })).toBeInTheDocument();
+    expect(spells.getByRole("button", { name: "Configure spellcasting" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Actor statistics" })).getByText("HP: 8/8")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Attacks" })).getByText(/Staff:/)).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Status effects" })).getByText("Status effects")).toBeInTheDocument();
+  });
+
   test("shows death-save progress on the actor sheet outside combat", () => {
     const actor: Character = {
       id: "dying", name: "Aria", kind: "character", race: "Elf", className: "Ranger",
@@ -586,6 +610,10 @@ describe("CharacterManager", () => {
       tokenImagePath: "tokens/aria.png",
       inventory: [{ id: "item-1", name: "Bow", quantity: 1 }],
       spells: [{ spellId: "spell-1", prepared: true }],
+      spellcasting: {
+        sources: [{ id: "ranger", name: "Ranger", ability: "wisdom" }],
+        resources: { standard: [{ maximum: 3, spent: 1 }] },
+      },
       conditions: [{ id: "condition-1", name: "Poisoned" }],
     };
     const props = renderManager({
@@ -626,6 +654,7 @@ describe("CharacterManager", () => {
       imageUrl: character.imageUrl,
       tokenImagePath: character.tokenImagePath,
       spells: character.spells,
+      spellcasting: character.spellcasting,
       conditions: [],
     });
     if (duplicate.kind === "character") {
@@ -636,6 +665,7 @@ describe("CharacterManager", () => {
       quantity: 1,
     });
     expect(duplicate.inventory[0].id).not.toBe(character.inventory[0].id);
+    expect(duplicate.spellcasting).not.toBe(character.spellcasting);
     expect(placeOnScene).toBe(true);
   });
 

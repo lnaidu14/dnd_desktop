@@ -95,7 +95,7 @@ export function parseCreatureLibrary(value: unknown): CreatureTemplate[] {
 }
 
 export function toCreatureTemplate(actor: CreatureTemplate, id: string = crypto.randomUUID()): CreatureTemplate {
-  const { imageUrl: _imageUrl, tokenImagePath: _tokenImagePath, deathSaves: _deathSaves, ...rest } = actor;
+  const { imageUrl: _imageUrl, tokenImagePath: _tokenImagePath, deathSaves: _deathSaves, spellcasting: _spellcasting, ...rest } = actor;
   return {
     ...structuredClone(rest), id, hitPoints: { current: actor.hitPoints.maximum, maximum: actor.hitPoints.maximum },
     conditions: [], inventory: [], spells: [],

@@ -89,7 +89,7 @@ test("older character snapshots retain custom notes and correct the outdated spe
   await screen.findByRole("dialog", { name: "Cleric progression" });
   expect(screen.getByText("My cleric notes.")).toBeInTheDocument();
   expect(screen.queryByText(/2014 SRD progression/)).not.toBeInTheDocument();
-  expect(screen.getByText(/Spell lists and spell-slot tracking are not yet available/)).toBeInTheDocument();
+  expect(screen.getByText(/spells and spell slots are tracked separately/)).toBeInTheDocument();
   expect(screen.getByText("Spell access: spell level 2")).toBeInTheDocument();
   expect(screen.queryByText(/Details not included|Upcoming/)).not.toBeInTheDocument();
   expect(definition.description).toContain(LEGACY_PRESET_DESCRIPTION);

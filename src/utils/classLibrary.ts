@@ -9,8 +9,8 @@ export function classDescription(description: string): string {
 }
 
 export function featureDescription(description: string): string {
-  return description === "Use this class's spellcasting rules; spells and spell slots are tracked separately."
-    ? "Use this class's spellcasting rules. Spell lists and spell-slot tracking are not yet available."
+  return description === "Use this class's spellcasting rules. Spell lists and spell-slot tracking are not yet available."
+    ? "Use this class's spellcasting rules; spells and spell slots are tracked separately."
     : description;
 }
 
