@@ -4,9 +4,11 @@ import { notifications } from "@mantine/notifications";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import type { Spell } from "@/types/campaigns";
-import { isSpell, parseSpellLibrary, reviewSpellImport, serializeSpellLibrary } from "@/utils/spellLibrary";
-import type { SpellImportMatch } from "@/utils/spellLibrary";
+import { isSpell, parseSpellLibrary, serializeSpellLibrary } from "@/utils/spellLibrary";
+import { assertLibraryUnchanged, reviewLibraryImport } from "@/utils/libraryImport";
+import type { LibraryImportReview as ImportReview } from "@/utils/libraryImport";
 import { DEFAULT_SPELL_CATEGORIES } from "@/utils/spellPresetCategories2014";
+import LibraryImportReview from "./LibraryImportReview";
 import styles from "./ClassLibrary.module.css";
 
 function uniqueNames(values: string[]): string[] {
@@ -33,14 +35,6 @@ export interface SpellLibraryStore {
   update(change: (current: Spell[]) => Spell[]): Promise<Spell[]>;
 }
 
-type ImportReview = { baseline: Spell[]; matches: SpellImportMatch[] };
-
-function assertUnchanged(current: Spell[], baseline: Spell[]) {
-  if (JSON.stringify(current) !== JSON.stringify(baseline)) {
-    throw new Error("The spell library changed. Close this review and open it again before applying changes.");
-  }
-}
-
 export default function SpellLibrary({ store, playground = false, onLibraryChange }: {
   store: SpellLibraryStore;
   playground?: boolean;
@@ -59,7 +53,7 @@ export default function SpellLibrary({ store, playground = false, onLibraryChang
   const [ritual, setRitual] = useState(false);
   const [concentration, setConcentration] = useState(false);
   const [attackRoll, setAttackRoll] = useState(false);
-  const [importReview, setImportReview] = useState<ImportReview | null>(null);
+  const [importReview, setImportReview] = useState<ImportReview<Spell> | null>(null);
 
   const classNames = uniqueNames(spells.flatMap((spell) => spell.classes ?? []));
   const schools = uniqueNames(spells.flatMap((spell) => spell.school ? [spell.school] : []));
@@ -138,7 +132,7 @@ export default function SpellLibrary({ store, playground = false, onLibraryChang
         const imported = parseSpellLibrary(JSON.parse(await readTextFile(path)));
         const current = await store.load();
         setSpells(current);
-        setImportReview({ baseline: structuredClone(current), matches: reviewSpellImport(current, imported) });
+        setImportReview({ baseline: structuredClone(current), matches: reviewLibraryImport(current, imported) });
         return;
       }
       notifications.show({ color: "green", title: "Spell library export complete", message: "Spell library exported." });
@@ -150,10 +144,10 @@ export default function SpellLibrary({ store, playground = false, onLibraryChang
 
   async function applyImport() {
     if (!importReview) return;
-    const applicable = importReview.matches.filter((entry) => entry.kind === "new").map((entry) => entry.spell);
+    const applicable = importReview.matches.filter((entry) => entry.kind === "new").map((entry) => entry.entry);
     if (!applicable.length) return;
     if (await change((current) => {
-      assertUnchanged(current, importReview.baseline);
+      assertLibraryUnchanged(current, importReview.baseline, "spell");
       return [...current, ...structuredClone(applicable)];
     })) {
       setImportReview(null);
@@ -231,28 +225,7 @@ export default function SpellLibrary({ store, playground = false, onLibraryChang
         <Button loading={busy} onClick={() => void saveDraft()}>Save spell</Button>
       </Stack>}
     </Modal>
-    <Modal opened={importReview !== null} onClose={() => setImportReview(null)} closeOnEscape={!busy} closeOnClickOutside={!busy} withCloseButton={!busy} title="Review spell import" size="lg">
-      {importReview && <Stack>
-        <Text size="sm">Import {importReview.matches.filter((entry) => entry.kind === "new").length} new spell(s)?</Text>
-        <Text size="xs">Spells with a matching name or ID are skipped, including matches earlier in this import. To add a different version, create a new spell with a unique name.</Text>
-        <ScrollArea.Autosize mah="50vh" offsetScrollbars>
-          <Stack gap="sm">
-            <Stack gap={2}>
-              <Text size="sm" fw={600}>New spells to add</Text>
-              {importReview.matches.filter((entry) => entry.kind === "new").map((entry) => <Text size="sm" key={entry.spell.id}>{entry.spell.name}</Text>)}
-              {!importReview.matches.some((entry) => entry.kind === "new") && <Text size="sm">None</Text>}
-            </Stack>
-            {importReview.matches.some((entry) => entry.kind !== "new") && <Stack gap={2}>
-              <Text size="sm" fw={600}>Skipped spells</Text>
-              {importReview.matches.filter((entry) => entry.kind !== "new").map((entry) => <Text size="sm" key={entry.spell.id}>
-                {entry.spell.name} - {entry.kind === "name-conflict" ? "already exists" : `same ID as ${entry.match?.name}`}
-              </Text>)}
-            </Stack>}
-          </Stack>
-        </ScrollArea.Autosize>
-        <Group><Button loading={busy} disabled={!importReview.matches.some((entry) => entry.kind === "new")} onClick={() => void applyImport()}>Yes, import spells</Button>
-          <Button variant="default" disabled={busy} onClick={() => setImportReview(null)}>No, cancel</Button></Group>
-      </Stack>}
-    </Modal>
+    <LibraryImportReview matches={importReview?.matches ?? null} singular="spell" plural="spells" busy={busy}
+      onClose={() => setImportReview(null)} onImport={() => void applyImport()} />
   </Stack>;
 }

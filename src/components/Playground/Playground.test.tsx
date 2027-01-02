@@ -31,7 +31,7 @@ test("library entries replace the playground test target outside combat", async 
   const user = userEvent.setup();
   render(<MantineProvider><Playground /></MantineProvider>);
   await user.click(screen.getByRole("button", { name: "Add test target" }));
-  await user.click(screen.getByRole("button", { name: "Show creature library" }));
+  await user.click(screen.getByRole("button", { name: "Show actor library" }));
   await user.click(await screen.findByRole("button", { name: /Ember Burrower/ }));
   await user.click(await screen.findByRole("button", { name: "Add to campaign" }));
   expect(screen.getByRole("region", { name: "Ember Burrower conditions" })).toBeInTheDocument();

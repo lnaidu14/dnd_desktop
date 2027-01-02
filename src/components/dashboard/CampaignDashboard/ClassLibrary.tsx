@@ -5,6 +5,9 @@ import { confirm, open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import type { ClassDefinition, ClassFeature } from "@/types/campaigns";
 import { classDescription, featureDescription, isClassDefinition, parseClassLibrary, serializeClassLibrary } from "@/utils/classLibrary";
+import { assertLibraryUnchanged, reviewLibraryImport } from "@/utils/libraryImport";
+import type { LibraryImportReview as ImportReview } from "@/utils/libraryImport";
+import LibraryImportReview from "./LibraryImportReview";
 import styles from "./ClassLibrary.module.css";
 
 export interface ClassLibraryStore {
@@ -41,6 +44,7 @@ export default function ClassLibrary({ store, playground = false }: { store: Cla
   const [draft, setDraft] = useState<ClassDefinition | null>(null);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
+  const [importReview, setImportReview] = useState<ImportReview<ClassDefinition> | null>(null);
 
   async function load() {
     setLoading(true);
@@ -88,13 +92,29 @@ export default function ClassLibrary({ store, playground = false }: { store: Cla
         const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
         if (!path) return;
         const imported = parseClassLibrary(JSON.parse(await readTextFile(path)));
-        setClasses(await store.update((current) => [...current, ...imported.map((entry) => ({ ...entry, id: crypto.randomUUID() }))]));
+        const current = await store.load();
+        setClasses(current);
+        setImportReview({ baseline: structuredClone(current), matches: reviewLibraryImport(current, imported) });
+        return;
       }
-      notifications.show({ color: "green", title: `Class library ${mode} complete`, message: mode === "import" ? "Imported classes were added as new copies." : "Class library exported." });
+      notifications.show({ color: "green", title: "Class library export complete", message: "Class library exported." });
     } catch (err) {
       console.error(`Class library ${mode} failed:`, err);
       notifications.show({ color: "red", title: `Class library ${mode} failed`, message: err instanceof Error ? err.message : String(err) });
     } finally { setBusy(false); }
+  }
+
+  async function applyImport() {
+    if (!importReview) return;
+    const applicable = importReview.matches.filter((entry) => entry.kind === "new").map((entry) => entry.entry);
+    if (!applicable.length) return;
+    if (await change((current) => {
+      assertLibraryUnchanged(current, importReview.baseline, "class");
+      return [...current, ...structuredClone(applicable)];
+    })) {
+      setImportReview(null);
+      notifications.show({ color: "green", title: "Class import complete", message: `${applicable.length} class(es) added.` });
+    }
   }
 
   if (loading) return <Text p="sm">Loading class library...</Text>;
@@ -123,6 +143,8 @@ export default function ClassLibrary({ store, playground = false }: { store: Cla
           </Group>
         </Group>)}
     </Stack></ScrollArea>
+    <LibraryImportReview matches={importReview?.matches ?? null} singular="class" plural="classes" busy={busy}
+      onClose={() => setImportReview(null)} onImport={() => void applyImport()} />
     <Modal opened={draft !== null} onClose={() => setDraft(null)} title="Class progression" size="lg">
       {draft && <Stack>
         <TextInput label="Class name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })} />

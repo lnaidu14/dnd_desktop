@@ -54,6 +54,15 @@ test("saves the campaign's coin weight preference", async () => {
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ includeCoinWeight: false })));
 });
 
+test("labels the NPC and monster library as Actors", async () => {
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={campaign} onUpdateCampaign={vi.fn()}
+    onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Library" }));
+  expect(screen.getByRole("radio", { name: "Actors" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Creatures" })).not.toBeInTheDocument();
+});
+
 test("editing a library spell updates every linked actor while preserving actor choices", async () => {
   const spell: Spell = { id: "spell", name: "Test spell", level: 1, description: "Original" };
   let library = [spell];

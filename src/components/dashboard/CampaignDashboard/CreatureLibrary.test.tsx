@@ -1,10 +1,48 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
+import { EXAMPLE_CREATURES, serializeCreatureLibrary } from "@/utils/creatureLibrary";
 import type { CreatureTemplate } from "@/utils/creatureLibrary";
 import CreatureLibrary from "./CreatureLibrary";
+
+const native = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), readTextFile: vi.fn(), writeTextFile: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ...native, confirm: vi.fn() }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readTextFile: native.readTextFile, writeTextFile: native.writeTextFile }));
+
+test("reviews actor imports, preserving IDs and skipping matching names or IDs", async () => {
+  const existing = structuredClone(EXAMPLE_CREATURES[0]);
+  const fresh = { ...structuredClone(EXAMPLE_CREATURES[1]), id: "new-actor", name: "New actor" };
+  let entries = [existing];
+  const store = {
+    load: async () => structuredClone(entries),
+    update: vi.fn(async (change: (current: CreatureTemplate[]) => CreatureTemplate[]) => {
+      entries = change(structuredClone(entries));
+      return structuredClone(entries);
+    }),
+  };
+  native.save.mockResolvedValue("actors.json");
+  native.open.mockResolvedValue("actors.json");
+  native.readTextFile.mockResolvedValue(serializeCreatureLibrary([
+    { ...existing, name: "Renamed actor" },
+    { ...existing, id: "other", name: " MARSH WARDEN " },
+    fresh,
+  ]));
+  const user = userEvent.setup();
+  render(<MantineProvider><CreatureLibrary store={store} combatActive={false} onAddActor={vi.fn()} /></MantineProvider>);
+  await user.click(await screen.findByRole("button", { name: "Export actors" }));
+  await waitFor(() => expect(native.writeTextFile).toHaveBeenCalledWith("actors.json", serializeCreatureLibrary([existing])));
+  await user.click(await screen.findByRole("button", { name: "Import actors" }));
+  const review = await screen.findByRole("dialog", { name: "Review actor import" });
+  expect(within(review).getByText("Import 1 new actor(s)?")).toBeInTheDocument();
+  expect(within(review).getByText("Renamed actor - same ID as Marsh Warden")).toBeInTheDocument();
+  expect(within(review).getByText("MARSH WARDEN - already exists")).toBeInTheDocument();
+  await user.click(within(review).getByRole("button", { name: "No, cancel" }));
+  expect(store.update).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Import actors" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Review actor import" })).getByRole("button", { name: "Yes, import actors" }));
+  await waitFor(() => expect(entries).toEqual([existing, fresh]));
+});
 
 test("filters shared entries and adds an independent actor", async () => {
   const user = userEvent.setup();

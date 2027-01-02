@@ -172,7 +172,7 @@ export default function Playground() {
         </p>
         <button type="button" onClick={() => setActor(demoActor)}>Reset demo actor</button>
         <button type="button" onClick={() => setShowLibrary((current) => !current)}>
-          {showLibrary ? "Hide creature library" : "Show creature library"}
+          {showLibrary ? "Hide actor library" : "Show actor library"}
         </button>
         {showLibrary && <div style={{ height: 600 }}>
           <CreatureLibrary store={libraryStore} combatActive={showCombatDemo} fileTransfer={false} playground

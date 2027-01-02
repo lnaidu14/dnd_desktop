@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import { Button, Group, Modal, ScrollArea, Select, Stack, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, open, save } from "@tauri-apps/plugin-dialog";
+import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import type { ItemDefinition } from "@/types/campaigns";
-import { isItemDefinition, ITEM_CATEGORIES } from "@/utils/itemLibrary";
+import { isItemDefinition, ITEM_CATEGORIES, parseItemLibrary, serializeItemLibrary } from "@/utils/itemLibrary";
+import { assertLibraryUnchanged, reviewLibraryImport } from "@/utils/libraryImport";
+import type { LibraryImportReview as ImportReview } from "@/utils/libraryImport";
 import ItemEditor from "./ItemEditor";
+import LibraryImportReview from "./LibraryImportReview";
 
 export interface ItemLibraryStore {
   load(): Promise<ItemDefinition[]>;
@@ -19,6 +23,7 @@ export default function ItemLibrary({ store, playground = false }: { store: Item
   const [draft, setDraft] = useState<ItemDefinition | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
+  const [importReview, setImportReview] = useState<ImportReview<ItemDefinition> | null>(null);
 
   async function load() {
     setLoading(true);
@@ -56,12 +61,49 @@ export default function ItemLibrary({ store, playground = false }: { store: Item
     if (accepted) await change((current) => current.filter((entry) => entry.id !== item.id));
   }
 
+  async function transfer(mode: "import" | "export") {
+    setBusy(true);
+    try {
+      if (mode === "export") {
+        const path = await save({ defaultPath: "item-library.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+        if (!path) return;
+        await writeTextFile(path, serializeItemLibrary(await store.load()));
+        notifications.show({ color: "green", title: "Item library export complete", message: "Item library exported." });
+      } else {
+        const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+        if (!path) return;
+        const imported = parseItemLibrary(JSON.parse(await readTextFile(path)));
+        const current = await store.load();
+        setItems(current);
+        setImportReview({ baseline: structuredClone(current), matches: reviewLibraryImport(current, imported) });
+      }
+    } catch (err) {
+      console.error(`Item library ${mode} failed:`, err);
+      notifications.show({ color: "red", title: `Item library ${mode} failed`, message: err instanceof Error ? err.message : String(err) });
+    } finally { setBusy(false); }
+  }
+
+  async function applyImport() {
+    if (!importReview) return;
+    const applicable = importReview.matches.filter((entry) => entry.kind === "new").map((entry) => entry.entry);
+    if (!applicable.length) return;
+    if (await change((current) => {
+      assertLibraryUnchanged(current, importReview.baseline, "item");
+      return [...current, ...structuredClone(applicable)];
+    })) {
+      setImportReview(null);
+      notifications.show({ color: "green", title: "Item import complete", message: `${applicable.length} item(s) added.` });
+    }
+  }
+
   if (loading) return <Text p="sm">Loading item library...</Text>;
   if (error) return <Stack p="sm"><Text c="red">Item library could not be loaded: {error}</Text><Button onClick={() => void load()}>Retry</Button></Stack>;
   const filtered = items.filter((item) => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
     (!category || item.categories.some((entry) => entry === category))).sort((a, b) => a.name.localeCompare(b.name));
   return <Stack p="sm" h="100%" gap="xs">
     <Text size="xs" c="dimmed">{playground ? "Playground item changes are temporary." : "Shared across campaigns. Adding an item creates an independent inventory copy."}</Text>
+    {!playground && <Group><Button size="xs" variant="default" disabled={busy} onClick={() => void transfer("import")}>Import items</Button>
+      <Button size="xs" variant="default" disabled={busy} onClick={() => void transfer("export")}>Export items</Button></Group>}
     <Button size="xs" onClick={() => setDraft({ id: crypto.randomUUID(), name: "", categories: [] })}>New item</Button>
     <Group grow>
       <TextInput label="Search items" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
@@ -82,5 +124,7 @@ export default function ItemLibrary({ store, playground = false }: { store: Item
       {draft && <Stack><ItemEditor draft={draft} onChange={setDraft} />
         <Button loading={busy} onClick={() => void saveItem()}>Save item</Button></Stack>}
     </Modal>
+    <LibraryImportReview matches={importReview?.matches ?? null} singular="item" plural="items" busy={busy}
+      onClose={() => setImportReview(null)} onImport={() => void applyImport()} />
   </Stack>;
 }

@@ -1,6 +1,7 @@
 import type { Actor, Spell } from "@/types/campaigns";
 import spellPresets from "./spellPresets2014.json";
 import { presetSpellCategories } from "./spellPresetCategories2014";
+import { reviewLibraryImport } from "./libraryImport";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,17 +51,7 @@ export type SpellImportMatch = {
 };
 
 export function reviewSpellImport(current: Spell[], imported: Spell[]): SpellImportMatch[] {
-  const byId = new Map(current.map((spell) => [spell.id, spell]));
-  const byName = new Map(current.map((spell) => [spell.name.trim().toLocaleLowerCase(), spell]));
-  return imported.map((spell) => {
-    const sameId = byId.get(spell.id);
-    const sameName = byName.get(spell.name.trim().toLocaleLowerCase());
-    if (sameName) return { spell, kind: "name-conflict", match: sameName };
-    if (sameId) return { spell, kind: "id-conflict", match: sameId };
-    byId.set(spell.id, spell);
-    byName.set(spell.name.trim().toLocaleLowerCase(), spell);
-    return { spell, kind: "new" };
-  });
+  return reviewLibraryImport(current, imported).map(({ entry, ...match }) => ({ spell: entry, ...match }));
 }
 
 export function syncActorSpellDefinitions(actor: Actor, library: Spell[]): Actor {

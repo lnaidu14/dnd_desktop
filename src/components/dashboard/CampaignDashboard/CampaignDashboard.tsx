@@ -1233,7 +1233,7 @@ export function CampaignDashboard({
                     <Tabs.Panel value="library" h="100%" keepMounted={false}>
                       <Stack h="100%" gap="xs">
                       <SegmentedControl mx="sm" value={librarySection} onChange={setLibrarySection}
-                        data={[{ value: "creatures", label: "Creatures" }, { value: "classes", label: "Classes" }, { value: "spells", label: "Spells" }, { value: "items", label: "Items" }]} />
+                        data={[{ value: "creatures", label: "Actors" }, { value: "classes", label: "Classes" }, { value: "spells", label: "Spells" }, { value: "items", label: "Items" }]} />
                       <Box flex={1} mih={0}>
                       {librarySection === "creatures" ? <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
                         onAddActor={async (actor) => {

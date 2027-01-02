@@ -1,13 +1,61 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen, within } from "@testing-library/react";
+import { notifications } from "@mantine/notifications";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { useState } from "react";
 import type { Character, ClassDefinition } from "@/types/campaigns";
-import { EXAMPLE_CLASSES } from "@/utils/classLibrary";
+import { EXAMPLE_CLASSES, serializeClassLibrary } from "@/utils/classLibrary";
 import { LEGACY_PRESET_DESCRIPTION } from "@/utils/classPresets2014";
 import ClassLibrary from "./ClassLibrary";
 import CharacterClasses from "./CharacterClasses";
+
+const native = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), readTextFile: vi.fn(), writeTextFile: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ...native, confirm: vi.fn() }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readTextFile: native.readTextFile, writeTextFile: native.writeTextFile }));
+
+test("reviews class imports and rejects a stale review before saving", async () => {
+  const existing = structuredClone(EXAMPLE_CLASSES[0]);
+  const fresh = { id: "new-class", name: "Wayfinder", description: "", features: [], subclasses: [] };
+  let entries = [existing];
+  const store = {
+    load: async () => structuredClone(entries),
+    update: vi.fn(async (change: (current: ClassDefinition[]) => ClassDefinition[]) => {
+      entries = change(structuredClone(entries));
+      return structuredClone(entries);
+    }),
+  };
+  native.save.mockResolvedValue("classes.json");
+  native.open.mockResolvedValue("classes.json");
+  native.readTextFile.mockResolvedValue(serializeClassLibrary([
+    { ...existing, name: "Renamed fighter" },
+    { ...existing, id: "other", name: " FIGHTER " },
+    fresh,
+  ]));
+  const notification = vi.spyOn(notifications, "show");
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const user = userEvent.setup();
+  render(<MantineProvider><ClassLibrary store={store} /></MantineProvider>);
+  await user.click(await screen.findByRole("button", { name: "Export classes" }));
+  await waitFor(() => expect(native.writeTextFile).toHaveBeenCalledWith("classes.json", serializeClassLibrary([existing])));
+  await user.click(await screen.findByRole("button", { name: "Import classes" }));
+  let review = await screen.findByRole("dialog", { name: "Review class import" });
+  expect(within(review).getByText("Renamed fighter - same ID as Fighter")).toBeInTheDocument();
+  expect(within(review).getByText("FIGHTER - already exists")).toBeInTheDocument();
+  entries = [{ ...existing, description: "Changed after review" }];
+  await user.click(within(review).getByRole("button", { name: "Yes, import classes" }));
+  await waitFor(() => expect(notification).toHaveBeenCalledWith(expect.objectContaining({
+    title: "Class library not saved", message: expect.stringContaining("library changed"),
+  })));
+  expect(entries).toHaveLength(1);
+  await user.click(within(review).getByRole("button", { name: "No, cancel" }));
+  await user.click(screen.getByRole("button", { name: "Import classes" }));
+  review = await screen.findByRole("dialog", { name: "Review class import" });
+  await user.click(within(review).getByRole("button", { name: "Yes, import classes" }));
+  await waitFor(() => expect(entries).toEqual([{ ...existing, description: "Changed after review" }, fresh]));
+  notification.mockRestore();
+  error.mockRestore();
+});
 
 function makeStore() {
   let entries: ClassDefinition[] = structuredClone(EXAMPLE_CLASSES);

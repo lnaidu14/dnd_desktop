@@ -6,7 +6,10 @@ import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import type { Actor } from "@/types/campaigns";
 import { parseCreatureLibrary, serializeCreatureLibrary, toCreatureTemplate } from "@/utils/creatureLibrary";
 import type { CreatureTemplate } from "@/utils/creatureLibrary";
+import { assertLibraryUnchanged, reviewLibraryImport } from "@/utils/libraryImport";
+import type { LibraryImportReview as ImportReview } from "@/utils/libraryImport";
 import CharacterManager from "./CharacterManager";
+import LibraryImportReview from "./LibraryImportReview";
 
 export interface CreatureLibraryStore {
   load(): Promise<CreatureTemplate[]>;
@@ -26,6 +29,7 @@ export default function CreatureLibrary({ store, onAddActor, combatActive, fileT
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importReview, setImportReview] = useState<ImportReview<CreatureTemplate> | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,17 +74,19 @@ export default function CreatureLibrary({ store, onAddActor, combatActive, fileT
     setBusy(true);
     try {
       if (mode === "export") {
-        const path = await save({ defaultPath: "creature-library.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+        const path = await save({ defaultPath: "actor-library.json", filters: [{ name: "JSON", extensions: ["json"] }] });
         if (!path) return;
         await writeTextFile(path, serializeCreatureLibrary(await store.load()));
       } else {
         const path = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
         if (!path) return;
         const imported = parseCreatureLibrary(JSON.parse(await readTextFile(path)));
-        const saved = await change((current) => [...current, ...imported.map((entry) => toCreatureTemplate(entry))]);
-        if (!saved) return;
+        const current = await store.load();
+        setCreatures(current);
+        setImportReview({ baseline: structuredClone(current), matches: reviewLibraryImport(current, imported) });
+        return;
       }
-      notifications.show({ color: "green", title: `Library ${mode} complete`, message: mode === "import" ? "Imported entries were added as new copies." : "Library exported." });
+      notifications.show({ color: "green", title: "Actor library export complete", message: "Actor library exported." });
     } catch (error) {
       console.error(`Failed to ${mode} creature library:`, error);
       notifications.show({ color: "red", title: `Library ${mode} failed`, message: error instanceof Error ? error.message : String(error) });
@@ -89,15 +95,33 @@ export default function CreatureLibrary({ store, onAddActor, combatActive, fileT
     }
   }
 
-  if (loading) return <Text p="sm">Loading creature library...</Text>;
+  async function applyImport() {
+    if (!importReview) return;
+    const applicable = importReview.matches.filter((entry) => entry.kind === "new").map((entry) => entry.entry);
+    if (!applicable.length) return;
+    setBusy(true);
+    try {
+      if (await change((current) => {
+        assertLibraryUnchanged(current, importReview.baseline, "actor");
+        return [...current, ...structuredClone(applicable)];
+      })) {
+        setImportReview(null);
+        notifications.show({ color: "green", title: "Actor import complete", message: `${applicable.length} actor(s) added.` });
+      }
+    } finally { setBusy(false); }
+  }
+
+  if (loading) return <Text p="sm">Loading actor library...</Text>;
   if (loadError) return <Stack p="sm"><Text c="red">Library could not be loaded: {loadError}</Text><Button onClick={() => void load()}>Retry</Button></Stack>;
 
   return <Stack h="100%" gap="xs">
-    <Text size="xs" c="dimmed" px="sm">{playground ? "Playground library changes are temporary. Adding an entry replaces the test target." : "Shared across campaigns. Adding an entry creates an independent actor."}</Text>
+    <Text size="xs" c="dimmed" px="sm">{playground ? "Playground library changes are temporary. Adding an entry replaces the test target." : "Shared NPCs and monsters across campaigns. Adding an entry creates an independent actor."}</Text>
     {fileTransfer && <Group px="sm">
-      <Button size="xs" variant="default" disabled={busy} onClick={() => void transfer("import")}>Import library</Button>
-      <Button size="xs" variant="default" disabled={busy} onClick={() => void transfer("export")}>Export library</Button>
+      <Button size="xs" variant="default" disabled={busy} onClick={() => void transfer("import")}>Import actors</Button>
+      <Button size="xs" variant="default" disabled={busy} onClick={() => void transfer("export")}>Export actors</Button>
     </Group>}
+    <LibraryImportReview matches={importReview?.matches ?? null} singular="actor" plural="actors" busy={busy}
+      onClose={() => setImportReview(null)} onImport={() => void applyImport()} />
     <Stack flex={1} mih={0}>
       <CharacterManager
         actors={creatures} selectedActorId={selectedId} onSelectActor={setSelectedId}
