@@ -35,6 +35,13 @@ export interface DiceRollEntity {
   type: string;
 }
 
+export interface SpellAttackRequest {
+  actorId: string;
+  spellName: string;
+  ability: AbilityScoreName;
+  adjustment: number;
+}
+
 interface DiceRollerProps {
   entities?: DiceRollEntity[];
   actors?: Actor[];
@@ -50,6 +57,8 @@ interface DiceRollerProps {
   onCancelRequiredSave?: (id: string) => void;
   attackRequest?: { actorId: string; attackId: string } | null;
   onAttackRequestHandled?: () => void;
+  spellAttackRequest?: SpellAttackRequest | null;
+  onSpellAttackRequestHandled?: () => void;
 }
 
 const abilities: { value: AbilityScoreName; label: string }[] = [
@@ -76,6 +85,8 @@ export default function DiceRoller({
   onCancelRequiredSave,
   attackRequest,
   onAttackRequestHandled,
+  spellAttackRequest,
+  onSpellAttackRequestHandled,
 }: DiceRollerProps) {
   const [purpose, setPurpose] = useState<"general" | "saving" | "death" | "abilityCheck" | "attack">("general");
   const [ability, setAbility] = useState<AbilityScoreName>("strength");
@@ -97,6 +108,7 @@ export default function DiceRoller({
   const [ignoreConditionRules, setIgnoreConditionRules] = useState(false);
   const [proficient, setProficient] = useState(false);
   const [attackId, setAttackId] = useState<string | null>(null);
+  const [spellAttackName, setSpellAttackName] = useState<string | null>(null);
   const [targetActorId, setTargetActorId] = useState<string | null>(null);
   const [targetDistance, setTargetDistance] = useState<number | string>("");
   const [requiresSight, setRequiresSight] = useState(false);
@@ -116,6 +128,7 @@ export default function DiceRoller({
   useEffect(() => {
     if (!attackRequest) return;
     setPurpose("attack");
+    setSpellAttackName(null);
     setSelectedEntityId(attackRequest.actorId);
     setAttackId(attackRequest.attackId);
     setSelectedPendingId(null);
@@ -128,6 +141,27 @@ export default function DiceRoller({
     setSourceVisible(false);
     onAttackRequestHandled?.();
   }, [attackRequest, onAttackRequestHandled]);
+
+  useEffect(() => {
+    if (!spellAttackRequest) return;
+    setPurpose("attack");
+    setSelectedEntityId(spellAttackRequest.actorId);
+    setAbility(spellAttackRequest.ability);
+    setModifier(spellAttackRequest.adjustment);
+    setProficient(true);
+    setAttackId(null);
+    setSpellAttackName(spellAttackRequest.spellName);
+    setSelectedPendingId(null);
+    setIgnoreConditionRules(false);
+    setTargetActorId(null);
+    setTargetDistance("");
+    setRollMode("normal");
+    setBonusDie("none");
+    setRequiresSight(false);
+    setRequiresHearing(false);
+    setSourceVisible(false);
+    onSpellAttackRequestHandled?.();
+  }, [spellAttackRequest, onSpellAttackRequestHandled]);
 
   const isGeneral = purpose === "general";
   const isDeathSave = purpose === "death";
@@ -224,7 +258,7 @@ export default function DiceRoller({
     const abilityLabel = abilities.find((item) => item.value === rollAbility)?.label ?? rollAbility;
     const label = isGeneral ? undefined : isDeathSave
       ? "Death saving throw"
-      : purpose === "attack" ? `${selectedAttack?.name ?? abilityLabel} attack roll${targetActor ? ` against ${targetActor.name}` : ""}`
+      : purpose === "attack" ? `${selectedAttack?.name ?? spellAttackName ?? abilityLabel} attack roll${targetActor ? ` against ${targetActor.name}` : ""}`
       : `${abilityLabel} ${purpose === "abilityCheck" ? "ability check" : "saving throw"}${effectiveDc === "" ? "" : ` vs DC ${Number(effectiveDc)}`}`;
     const recordedResult = rollEntity
       ? {
@@ -394,6 +428,8 @@ export default function DiceRoller({
                   <Group gap="xs">
                     <Button size="xs" variant="light" disabled={!actor || combatBusy} onClick={() => {
                       setPurpose("saving");
+                      setSpellAttackName(null);
+                      setAttackId(null);
                       setSelectedEntityId(save.actorId);
                       setAbility(save.ability);
                       setDc(save.dc ?? "");
@@ -435,6 +471,7 @@ export default function DiceRoller({
                 setSourceVisible(false);
                 setSelectedPendingId(null);
                 setAttackId(null);
+                setSpellAttackName(null);
                 setPurpose(value);
                 if (value !== "general" && !actors.some((actor) => actor.id === selectedEntityId)) {
                   setSelectedEntityId(null);
@@ -468,7 +505,7 @@ export default function DiceRoller({
               searchable
               value={selectedEntityId}
               disabled={Boolean(selectedPending)}
-              onChange={(value) => { setSelectedEntityId(value); setAttackId(null); setIgnoreConditionRules(false); }}
+              onChange={(value) => { setSelectedEntityId(value); setAttackId(null); setSpellAttackName(null); setIgnoreConditionRules(false); }}
               data={actors.map((actor) => ({
                 value: actor.id,
                 label: `${actor.name} (${actor.kind})`,
@@ -488,7 +525,8 @@ export default function DiceRoller({
               {purpose === "attack" && selectedActor && (selectedActor.attacks?.length ?? 0) > 0 &&
                 <Select label="Attack action" placeholder="Manual attack" clearable value={attackId}
                   data={(selectedActor.attacks ?? []).map((attack) => ({ value: attack.id, label: attack.name }))}
-                  onChange={setAttackId} />}
+                  onChange={(value) => { setAttackId(value); setSpellAttackName(null); }} />}
+              {spellAttackName && <Text size="xs">Spell attack: {spellAttackName}</Text>}
               {missingAttack && <Text size="xs" c="red">The selected attack no longer exists. Choose the actor again or select another attack.</Text>}
               <Select
                 label="Ability"
