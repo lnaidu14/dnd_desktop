@@ -62,7 +62,10 @@ import { useForm } from "@mantine/form";
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
 import type { SpellAttackRequest } from "@/components/dashboard/DiceRoller/DiceRoller";
 import { dropSceneToken, placeActorToken } from "@/utils/sceneTokens";
-import { conditionRollSnapshotMatches, conditionSnapshotMatches } from "@/utils/conditions";
+import {
+  conditionRollSnapshotMatches,
+  conditionSnapshotMatches,
+} from "@/utils/conditions";
 import CharacterManager from "@/components/dashboard/CampaignDashboard/CharacterManager";
 import CreatureLibrary from "./CreatureLibrary";
 import ClassLibrary from "./ClassLibrary";
@@ -143,8 +146,12 @@ export function CampaignDashboard({
 
   const [isAddingScene, setIsAddingScene] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [attackRequest, setAttackRequest] = useState<{ actorId: string; attackId: string } | null>(null);
-  const [spellAttackRequest, setSpellAttackRequest] = useState<SpellAttackRequest | null>(null);
+  const [attackRequest, setAttackRequest] = useState<{
+    actorId: string;
+    attackId: string;
+  } | null>(null);
+  const [spellAttackRequest, setSpellAttackRequest] =
+    useState<SpellAttackRequest | null>(null);
   const [activeMapUrl, setActiveMapUrl] = useState<string | null>(null);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedActorId, setSelectedActorId] = useState<string | null>(
@@ -206,7 +213,10 @@ export function CampaignDashboard({
       (token) => token.row !== undefined && token.col !== undefined,
     ) ?? [];
   const campaignActors = campaign.actors ?? [];
-  const combatSaves = useCombatSaveRequirements(campaignActors, () => saveQueue.current.getLatest().actors);
+  const combatSaves = useCombatSaveRequirements(
+    campaignActors,
+    () => saveQueue.current.getLatest().actors,
+  );
   const actorIds = new Set(campaignActors.map((actor) => actor.id));
   const rollableTokens = [
     ...new Map(
@@ -334,7 +344,9 @@ export function CampaignDashboard({
     if (!activeScene) return Promise.resolve(false);
     const token = activeScene.tokens.find((item) => item.id === tokenId);
     if (!token) return Promise.resolve(false);
-    return updateScene(activeScene.id, (scene) => dropSceneToken(scene, token, row, col, true));
+    return updateScene(activeScene.id, (scene) =>
+      dropSceneToken(scene, token, row, col, true),
+    );
   }
 
   async function handleImportToken(): Promise<Token | null> {
@@ -396,7 +408,9 @@ export function CampaignDashboard({
     }
   }
 
-  function saveAndEmit(update: (current: Campaign) => Campaign): Promise<boolean> {
+  function saveAndEmit(
+    update: (current: Campaign) => Campaign,
+  ): Promise<boolean> {
     if (leaving.current) {
       notifications.show({
         title: "Campaign is closing",
@@ -405,56 +419,78 @@ export function CampaignDashboard({
       });
       return Promise.resolve(false);
     }
-    return saveQueue.current.update(update, onUpdateCampaign).then((changed) => {
-      if (changed) void refreshCampaignSaves();
-      return true;
-    }, (err: unknown) => {
-      console.error("Failed to save campaign bundle:", err);
-      notifications.show({
-        title: "Campaign could not be saved",
-        message: err instanceof Error ? err.message : String(err),
-        color: "red",
-      });
-      return false;
-    });
+    return saveQueue.current.update(update, onUpdateCampaign).then(
+      (changed) => {
+        if (changed) void refreshCampaignSaves();
+        return true;
+      },
+      (err: unknown) => {
+        console.error("Failed to save campaign bundle:", err);
+        notifications.show({
+          title: "Campaign could not be saved",
+          message: err instanceof Error ? err.message : String(err),
+          color: "red",
+        });
+        return false;
+      },
+    );
   }
 
   function syncActorSpells(spells: Spell[]): Promise<boolean> {
     return saveAndEmit((current) => {
-      const actors = current.actors.map((actor) => syncActorSpellDefinitions(actor, spells));
-      return actors.some((actor, index) => actor !== current.actors[index]) ? { ...current, actors } : current;
+      const actors = current.actors.map((actor) =>
+        syncActorSpellDefinitions(actor, spells),
+      );
+      return actors.some((actor, index) => actor !== current.actors[index])
+        ? { ...current, actors }
+        : current;
     });
   }
 
   useEffect(() => {
-    if (activeTab !== "actors" || !saveQueue.current.getLatest().actors.some((actor) =>
-      actor.spells.some((entry) => entry.definition))) return;
+    if (
+      activeTab !== "actors" ||
+      !saveQueue.current
+        .getLatest()
+        .actors.some((actor) => actor.spells.some((entry) => entry.definition))
+    )
+      return;
     let active = true;
-    void spellLibraryStorage.load().then((spells) => {
-      if (active) void syncActorSpells(spells);
-    }).catch((error: unknown) => {
-      if (!active) return;
-      console.error("Failed to refresh actor spells:", error);
-      notifications.show({ color: "red", title: "Actor spells not refreshed",
-        message: error instanceof Error ? error.message : String(error) });
-    });
-    return () => { active = false; };
+    void spellLibraryStorage
+      .load()
+      .then((spells) => {
+        if (active) void syncActorSpells(spells);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error("Failed to refresh actor spells:", error);
+        notifications.show({
+          color: "red",
+          title: "Actor spells not refreshed",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    return () => {
+      active = false;
+    };
   }, [activeTab, campaign.id, spellRefreshGeneration]);
 
   function handleBack() {
     if (leaving.current) return;
     leaving.current = true;
     setIsLeaving(true);
-    void saveQueue.current.run(async () => onBack()).catch((error: unknown) => {
-      console.error("Failed to leave campaign:", error);
-      notifications.show({
-        title: "Campaign could not be closed",
-        message: error instanceof Error ? error.message : String(error),
-        color: "red",
+    void saveQueue.current
+      .run(async () => onBack())
+      .catch((error: unknown) => {
+        console.error("Failed to leave campaign:", error);
+        notifications.show({
+          title: "Campaign could not be closed",
+          message: error instanceof Error ? error.message : String(error),
+          color: "red",
+        });
+        leaving.current = false;
+        setIsLeaving(false);
       });
-      leaving.current = false;
-      setIsLeaving(false);
-    });
   }
 
   async function refreshCampaignSaves() {
@@ -490,8 +526,7 @@ export function CampaignDashboard({
         campaign.name
           .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
           .trim()
-          .replace(/[ .]+$/, "") ||
-        "campaign";
+          .replace(/[ .]+$/, "") || "campaign";
       const path = await saveFile({
         defaultPath: `${safeName}.zip`,
         filters: [{ name: "ZIP archive", extensions: ["zip"] }],
@@ -580,9 +615,10 @@ export function CampaignDashboard({
     setLoadingSaveKey(saveKey);
     try {
       await saveQueue.current.run(async () => {
-        const restored = saveSlot === "auto"
-          ? await campaignStorage.restoreAutoSave(campaign.id)
-          : await campaignStorage.restoreManualSave(campaign.id, saveSlot);
+        const restored =
+          saveSlot === "auto"
+            ? await campaignStorage.restoreAutoSave(campaign.id)
+            : await campaignStorage.restoreManualSave(campaign.id, saveSlot);
         saveQueue.current.replace(restored);
         onCampaignRestored(restored);
         setSpellRefreshGeneration((generation) => generation + 1);
@@ -632,38 +668,58 @@ export function CampaignDashboard({
     if (placeOnScene && !sceneId) return false;
     return saveAndEmit((current) => {
       const scene = current.scenes.find((item) => item.id === sceneId);
-      if (placeOnScene && !scene) throw new Error("The scene no longer exists.");
+      if (placeOnScene && !scene)
+        throw new Error("The scene no longer exists.");
       return {
         ...current,
         actors: [...current.actors, actor],
-        scenes: placeOnScene && scene
-          ? current.scenes.map((item) => item.id === sceneId ? placeActorToken(item, actor) : item)
-          : current.scenes,
+        scenes:
+          placeOnScene && scene
+            ? current.scenes.map((item) =>
+                item.id === sceneId ? placeActorToken(item, actor) : item,
+              )
+            : current.scenes,
       };
     });
   }
 
   async function handleSaveTemplate(actor: Actor) {
-    if (actor.kind === "character") throw new Error("Only NPCs and monsters can be saved to the library.");
+    if (actor.kind === "character")
+      throw new Error("Only NPCs and monsters can be saved to the library.");
     try {
       const entry = toCreatureTemplate(actor);
       await creatureLibraryStorage.update((current) => [...current, entry]);
-      notifications.show({ color: "green", title: "Saved to library", message: `${actor.name} was added to the shared library.` });
+      notifications.show({
+        color: "green",
+        title: "Saved to library",
+        message: `${actor.name} was added to the shared library.`,
+      });
       return true;
     } catch (error) {
       console.error("Failed to save creature to library:", error);
-      notifications.show({ color: "red", title: "Library not saved", message: error instanceof Error ? error.message : String(error) });
+      notifications.show({
+        color: "red",
+        title: "Library not saved",
+        message: error instanceof Error ? error.message : String(error),
+      });
       return false;
     }
   }
 
   async function handleUpdateActor(updatedActor: Actor) {
-    const original = campaign.actors.find((actor) => actor.id === updatedActor.id);
+    const original = campaign.actors.find(
+      (actor) => actor.id === updatedActor.id,
+    );
     if (!original) return false;
     return saveAndEmit((current) => {
-      const currentActor = current.actors.find((actor) => actor.id === updatedActor.id);
+      const currentActor = current.actors.find(
+        (actor) => actor.id === updatedActor.id,
+      );
       if (!currentActor) throw new Error("Actor no longer exists.");
-      return updateCampaignActor(current, mergeActorChanges(original, updatedActor, currentActor));
+      return updateCampaignActor(
+        current,
+        mergeActorChanges(original, updatedActor, currentActor),
+      );
     });
   }
 
@@ -673,12 +729,17 @@ export function CampaignDashboard({
     if (!enabled) combatSaves.reset();
   }
 
-  async function handleAdvanceConditions(endingActorId: string, roundActorIds: string[]) {
+  async function handleAdvanceConditions(
+    endingActorId: string,
+    roundActorIds: string[],
+  ) {
     if (!combatSaves.beginAdvance()) return false;
     try {
       return await saveAndEmit((current) => {
         if (!combatSaves.canAdvance(current.actors)) {
-          throw new Error("Resolve the required saving throws before advancing.");
+          throw new Error(
+            "Resolve the required saving throws before advancing.",
+          );
         }
         return advanceActorConditions(current, endingActorId, roundActorIds);
       });
@@ -687,41 +748,88 @@ export function CampaignDashboard({
     }
   }
 
-  async function handleActorRoll(actorId: string, result: DiceRollResult, deathSave: boolean, pendingId?: string) {
+  async function handleActorRoll(
+    actorId: string,
+    result: DiceRollResult,
+    deathSave: boolean,
+    pendingId?: string,
+  ) {
     const turnKey = combatSaves.currentTurnKey();
     const inCombat = combatModeRef.current;
-    if (deathSave && inCombat && !combatSaves.beginDeathSave(actorId, turnKey)) {
-      notifications.show({ color: "red", title: "Death save not recorded",
-        message: "Only the active actor's unresolved death save can be rolled during combat." });
+    if (
+      deathSave &&
+      inCombat &&
+      !combatSaves.beginDeathSave(actorId, turnKey)
+    ) {
+      notifications.show({
+        color: "red",
+        title: "Death save not recorded",
+        message:
+          "Only the active actor's unresolved death save can be rolled during combat.",
+      });
       return false;
     }
     try {
       const saved = await saveAndEmit((current) => {
         if (result.attackActionSnapshot) {
-          const currentActor = current.actors.find((item) => item.id === actorId);
-          const attack = currentActor?.attacks?.find((item) => item.id === result.attackActionSnapshot?.id);
-          if (JSON.stringify(attack) !== JSON.stringify(result.attackActionSnapshot)) {
-            throw new Error("The attack action changed before the roll was recorded. Please roll again.");
+          const currentActor = current.actors.find(
+            (item) => item.id === actorId,
+          );
+          const attack = currentActor?.attacks?.find(
+            (item) => item.id === result.attackActionSnapshot?.id,
+          );
+          if (
+            JSON.stringify(attack) !==
+            JSON.stringify(result.attackActionSnapshot)
+          ) {
+            throw new Error(
+              "The attack action changed before the roll was recorded. Please roll again.",
+            );
           }
         }
         if (result.conditionRollSnapshot) {
-          const currentActor = current.actors.find((item) => item.id === actorId);
+          const currentActor = current.actors.find(
+            (item) => item.id === actorId,
+          );
           const targetId = result.conditionRollSnapshot.targetActorId;
-          const target = targetId ? current.actors.find((item) => item.id === targetId) : undefined;
-          if (!currentActor || (targetId && !target)) throw new Error("The actor or target no longer exists.");
-          if (!conditionRollSnapshotMatches(currentActor.conditions, target?.conditions ?? [], result.conditionRollSnapshot)) {
-            throw new Error("Condition rules changed before the roll was recorded. Please roll again.");
+          const target = targetId
+            ? current.actors.find((item) => item.id === targetId)
+            : undefined;
+          if (!currentActor || (targetId && !target))
+            throw new Error("The actor or target no longer exists.");
+          if (
+            !conditionRollSnapshotMatches(
+              currentActor.conditions,
+              target?.conditions ?? [],
+              result.conditionRollSnapshot,
+            )
+          ) {
+            throw new Error(
+              "Condition rules changed before the roll was recorded. Please roll again.",
+            );
           }
         }
         if (result.conditionSaveSnapshot) {
-          const currentActor = current.actors.find((item) => item.id === actorId);
+          const currentActor = current.actors.find(
+            (item) => item.id === actorId,
+          );
           if (!currentActor) throw new Error("Actor no longer exists.");
-          if (!conditionSnapshotMatches(currentActor.conditions, result.conditionSaveSnapshot)) {
-            throw new Error("Condition rules changed before the save was recorded. Please roll again.");
+          if (
+            !conditionSnapshotMatches(
+              currentActor.conditions,
+              result.conditionSaveSnapshot,
+            )
+          ) {
+            throw new Error(
+              "Condition rules changed before the save was recorded. Please roll again.",
+            );
           }
         }
-        if (deathSave && (combatModeRef.current !== inCombat ||
-          (inCombat && !combatSaves.canRollDeathSave(actorId, turnKey)))) {
+        if (
+          deathSave &&
+          (combatModeRef.current !== inCombat ||
+            (inCombat && !combatSaves.canRollDeathSave(actorId, turnKey)))
+        ) {
           throw new Error("The combat death save is no longer required.");
         }
         if (pendingId && !combatSaves.hasPendingSave(pendingId, actorId)) {
@@ -757,7 +865,9 @@ export function CampaignDashboard({
 
     if (!confirmed) return false;
 
-    const saved = await saveAndEmit((current) => deleteCampaignActor(current, actor.id));
+    const saved = await saveAndEmit((current) =>
+      deleteCampaignActor(current, actor.id),
+    );
     if (saved) {
       setSelectedTokenId(null);
       setSelectedActorId((selectedId) =>
@@ -799,9 +909,14 @@ export function CampaignDashboard({
     return saveAndEmit((current) => {
       const currentActor = current.actors.find((item) => item.id === actor.id);
       if (!currentActor) throw new Error("The actor no longer exists.");
-      if (!current.scenes.some((scene) => scene.id === sceneId)) throw new Error("The scene no longer exists.");
-      return { ...current, scenes: current.scenes.map((scene) =>
-        scene.id === sceneId ? placeActorToken(scene, currentActor) : scene) };
+      if (!current.scenes.some((scene) => scene.id === sceneId))
+        throw new Error("The scene no longer exists.");
+      return {
+        ...current,
+        scenes: current.scenes.map((scene) =>
+          scene.id === sceneId ? placeActorToken(scene, currentActor) : scene,
+        ),
+      };
     });
   }
 
@@ -834,15 +949,26 @@ export function CampaignDashboard({
     }));
   }
 
-  function updateSceneTokens(sceneId: string, update: (tokens: Token[]) => Token[]) {
-    return updateScene(sceneId, (scene) => ({ ...scene, tokens: update(scene.tokens) }));
+  function updateSceneTokens(
+    sceneId: string,
+    update: (tokens: Token[]) => Token[],
+  ) {
+    return updateScene(sceneId, (scene) => ({
+      ...scene,
+      tokens: update(scene.tokens),
+    }));
   }
 
   function updateScene(sceneId: string, update: (scene: Scene) => Scene) {
     return saveAndEmit((current) => {
-      if (!current.scenes.some((scene) => scene.id === sceneId)) throw new Error("The scene no longer exists.");
-      return { ...current, scenes: current.scenes.map((scene) =>
-        scene.id === sceneId ? update(scene) : scene) };
+      if (!current.scenes.some((scene) => scene.id === sceneId))
+        throw new Error("The scene no longer exists.");
+      return {
+        ...current,
+        scenes: current.scenes.map((scene) =>
+          scene.id === sceneId ? update(scene) : scene,
+        ),
+      };
     });
   }
 
@@ -879,7 +1005,8 @@ export function CampaignDashboard({
       notifications.show({
         color: "yellow",
         title: "Actor removal paused",
-        message: "Exit Combat Mode before removing actor tokens from the scene.",
+        message:
+          "Exit Combat Mode before removing actor tokens from the scene.",
       });
       return;
     }
@@ -887,7 +1014,6 @@ export function CampaignDashboard({
     await updateSceneTokens(activeScene.id, (tokens) =>
       tokens.filter((token) => token.id !== tokenId),
     );
-
   }
 
   async function handleDeleteScene(
@@ -907,13 +1033,16 @@ export function CampaignDashboard({
     if (!confirmed) return;
 
     await saveAndEmit((current) => {
-      const remainingScenes = current.scenes.filter((s) => s.id !== sceneIdToDelete);
+      const remainingScenes = current.scenes.filter(
+        (s) => s.id !== sceneIdToDelete,
+      );
       return {
         ...current,
         scenes: remainingScenes,
-        activeSceneId: current.activeSceneId === sceneIdToDelete
-          ? remainingScenes[0]?.id
-          : current.activeSceneId,
+        activeSceneId:
+          current.activeSceneId === sceneIdToDelete
+            ? remainingScenes[0]?.id
+            : current.activeSceneId,
       };
     });
   }
@@ -977,7 +1106,9 @@ export function CampaignDashboard({
     const row: number = target.data.row;
     const col: number = target.data.col;
     setDraggingToken(null);
-    await updateScene(activeScene.id, (scene) => dropSceneToken(scene, token, row, col, isExistingToken));
+    await updateScene(activeScene.id, (scene) =>
+      dropSceneToken(scene, token, row, col, isExistingToken),
+    );
   }
 
   return (
@@ -1004,7 +1135,16 @@ export function CampaignDashboard({
               Back to Campaigns
             </Button>
 
-            <h2 title={campaign.name} style={{ margin: 0, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <h2
+              title={campaign.name}
+              style={{
+                margin: 0,
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
               {campaign.name}
             </h2>
           </Flex>
@@ -1218,9 +1358,9 @@ export function CampaignDashboard({
                         )}
                         canPlaceOnScene={Boolean(
                           activeScene &&
-                            activeScene.mapWidth &&
-                            activeScene.mapHeight &&
-                            activeScene.gridSize > 0,
+                          activeScene.mapWidth &&
+                          activeScene.mapHeight &&
+                          activeScene.gridSize > 0,
                         )}
                         onImportToken={handleImportToken}
                         onCreateActor={handleCreateActor}
@@ -1234,7 +1374,12 @@ export function CampaignDashboard({
                         includeCoinWeight={campaign.includeCoinWeight !== false}
                         campaignSpells={campaign.spells}
                         onRollSpellAttack={(actorId, spell, source) => {
-                          setSpellAttackRequest({ actorId, spellName: spell.name, ability: source.ability, adjustment: source.attackAdjustment ?? 0 });
+                          setSpellAttackRequest({
+                            actorId,
+                            spellName: spell.name,
+                            ability: source.ability,
+                            adjustment: source.attackAdjustment ?? 0,
+                          });
                           setActiveTab("dice");
                         }}
                         onRollAttack={(actorId, attackId) => {
@@ -1246,21 +1391,45 @@ export function CampaignDashboard({
 
                     <Tabs.Panel value="library" h="100%" keepMounted={false}>
                       <Stack h="100%" gap="xs">
-                      <SegmentedControl mx="sm" value={librarySection} onChange={setLibrarySection}
-                        data={[{ value: "creatures", label: "Actors" }, { value: "classes", label: "Classes" }, { value: "spells", label: "Spells" }, { value: "items", label: "Items" }]} />
-                      <Box flex={1} mih={0}>
-                      {librarySection === "creatures" ? <CreatureLibrary store={creatureLibraryStorage} combatActive={isCombatMode}
-                        onAddActor={async (actor) => {
-                          const added = await handleCreateActor(actor, false);
-                          if (added) {
-                            setSelectedActorId(actor.id);
-                            setActiveTab("actors");
-                          }
-                          return added;
-                        }} /> : librarySection === "classes" ? <ClassLibrary store={classLibraryStorage} />
-                        : librarySection === "spells" ? <SpellLibrary store={spellLibraryStorage} onLibraryChange={syncActorSpells} />
-                        : <ItemLibrary store={itemLibraryStorage} />}
-                      </Box>
+                        <SegmentedControl
+                          mx="sm"
+                          value={librarySection}
+                          onChange={setLibrarySection}
+                          data={[
+                            { value: "creatures", label: "Actors" },
+                            { value: "classes", label: "Classes" },
+                            { value: "spells", label: "Spells" },
+                            { value: "items", label: "Items" },
+                          ]}
+                        />
+                        <Box flex={1} mih={0}>
+                          {librarySection === "creatures" ? (
+                            <CreatureLibrary
+                              store={creatureLibraryStorage}
+                              combatActive={isCombatMode}
+                              onAddActor={async (actor) => {
+                                const added = await handleCreateActor(
+                                  actor,
+                                  false,
+                                );
+                                if (added) {
+                                  setSelectedActorId(actor.id);
+                                  setActiveTab("actors");
+                                }
+                                return added;
+                              }}
+                            />
+                          ) : librarySection === "classes" ? (
+                            <ClassLibrary store={classLibraryStorage} />
+                          ) : librarySection === "spells" ? (
+                            <SpellLibrary
+                              store={spellLibraryStorage}
+                              onLibraryChange={syncActorSpells}
+                            />
+                          ) : (
+                            <ItemLibrary store={itemLibraryStorage} />
+                          )}
+                        </Box>
                       </Stack>
                     </Tabs.Panel>
 
@@ -1277,13 +1446,23 @@ export function CampaignDashboard({
                         onClearHistory={handleClearDiceRollHistory}
                         combatActive={isCombatMode}
                         combatBusy={combatSaves.busy}
-                        requiredDeathSaveActorId={combatSaves.deathSaveRequired ? combatSaves.turn?.actorId : undefined}
+                        requiredDeathSaveActorId={
+                          combatSaves.deathSaveRequired
+                            ? combatSaves.turn?.actorId
+                            : undefined
+                        }
                         pendingSaves={combatSaves.pendingSaves}
                         attackRequest={attackRequest}
                         onAttackRequestHandled={() => setAttackRequest(null)}
                         spellAttackRequest={spellAttackRequest}
-                        onSpellAttackRequestHandled={() => setSpellAttackRequest(null)}
-                        onRequireSaves={combatSaves.turn ? combatSaves.requireSaves : undefined}
+                        onSpellAttackRequestHandled={() =>
+                          setSpellAttackRequest(null)
+                        }
+                        onRequireSaves={
+                          combatSaves.turn
+                            ? combatSaves.requireSaves
+                            : undefined
+                        }
                         onCancelRequiredSave={combatSaves.cancelSave}
                       />
                     </Tabs.Panel>
@@ -1299,8 +1478,12 @@ export function CampaignDashboard({
                             description="Applies to this campaign. Fifty coins weigh 1 lb."
                             checked={campaign.includeCoinWeight !== false}
                             onChange={(event) => {
-                              const includeCoinWeight = event.currentTarget.checked;
-                              void saveAndEmit((current) => ({ ...current, includeCoinWeight }));
+                              const includeCoinWeight =
+                                event.currentTarget.checked;
+                              void saveAndEmit((current) => ({
+                                ...current,
+                                includeCoinWeight,
+                              }));
                             }}
                           />
                           <Stack gap="xs">
@@ -1314,10 +1497,11 @@ export function CampaignDashboard({
                               <Button
                                 variant="default"
                                 onClick={() => {
-                                  const selected = campaignSaves.manualSaves.find(
-                                    (save) =>
-                                      save.slot === Number(selectedSaveSlot),
-                                  );
+                                  const selected =
+                                    campaignSaves.manualSaves.find(
+                                      (save) =>
+                                        save.slot === Number(selectedSaveSlot),
+                                    );
                                   setManualSaveName(selected?.name ?? "");
                                   setManualSaveDescription(
                                     selected?.description ?? "",
@@ -1345,7 +1529,6 @@ export function CampaignDashboard({
                               Export campaign ZIP
                             </Button>
                           </Stack>
-
                           <Stack gap="xs">
                             <Text fw={600}>App data</Text>
                             <Text size="sm" c="dimmed">
@@ -1430,7 +1613,10 @@ export function CampaignDashboard({
                   onTurnChange={combatSaves.enterTurn}
                   deathSaveRequired={combatSaves.deathSaveRequired}
                   pendingSaveCount={combatSaves.pendingSaves.length}
-                  onOpenDice={() => { setIsSidebarCollapsed(false); setActiveTab("dice"); }}
+                  onOpenDice={() => {
+                    setIsSidebarCollapsed(false);
+                    setActiveTab("dice");
+                  }}
                   onOverrideSaves={combatSaves.overrideSaves}
                 />
               ) : (
