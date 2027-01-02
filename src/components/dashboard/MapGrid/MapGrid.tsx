@@ -17,6 +17,7 @@ import ModeToggle from "@/components/dashboard/ModeToggle/ModeToggle";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { notifications } from "@mantine/notifications";
 import { conditionMovementEffects } from "@/utils/conditions";
+import { gridExceedsLimit, MAX_GRID_CELLS } from "@/utils/gridLimits";
 import {
   InitiativeTracker,
   type InitiativeCombatant,
@@ -304,6 +305,16 @@ export function MapGrid({
       setIsMoving(false);
     }
   }, [tokens, pendingMovement]);
+
+  if (mapUrl && gridExceedsLimit(rows, cols)) {
+    return (
+      <Flex w="100%" h="100%" direction="column" align="center" justify="center" gap="sm" p="md">
+        <Text role="alert" ta="center">
+          This grid is invalid or exceeds {MAX_GRID_CELLS.toLocaleString()} cells. Open Settings and increase the grid size.
+        </Text>
+      </Flex>
+    );
+  }
 
   if (!mapUrl || !cellSize || !rows || !cols) {
     return (

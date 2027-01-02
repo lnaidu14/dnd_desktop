@@ -3,19 +3,24 @@ import { notifications } from "@mantine/notifications";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
+import { useState } from "react";
 import type { Campaign, Spell } from "@/types/campaigns";
+import * as assets from "@/utils/assets";
 import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
 import { CampaignDashboard } from "./CampaignDashboard";
 
 const spellStore = vi.hoisted(() => ({ load: vi.fn(), update: vi.fn() }));
-const native = vi.hoisted(() => ({ appDataDir: vi.fn(), openPath: vi.fn() }));
+const native = vi.hoisted(() => ({ appDataDir: vi.fn(), openPath: vi.fn(), open: vi.fn() }));
 vi.mock("@/utils/spellLibraryStorage", () => ({ spellLibraryStorage: spellStore }));
-
 vi.mock("@tauri-apps/api/path", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/api/path")>(),
   appDataDir: native.appDataDir,
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: native.openPath }));
+vi.mock("@tauri-apps/plugin-dialog", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tauri-apps/plugin-dialog")>(),
+  open: native.open,
+}));
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
   BaseDirectory: { AppData: 14 },
@@ -98,6 +103,83 @@ test("labels the NPC and monster library as Actors", async () => {
   await user.click(screen.getByRole("tab", { name: "Library" }));
   expect(screen.getByRole("radio", { name: "Actors" })).toBeInTheDocument();
   expect(screen.queryByRole("radio", { name: "Creatures" })).not.toBeInTheDocument();
+});
+
+test("only applies a safe grid size after confirmation", async () => {
+  const scene = {
+    id: "scene", name: "Test scene", gridSize: 50, gridColor: "#fff",
+    mapImage: "", mapWidth: 500, mapHeight: 500, tokens: [],
+  };
+  const save = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={{ ...campaign, scenes: [scene], activeSceneId: scene.id }}
+    onUpdateCampaign={save} onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  await user.click(screen.getByRole("button", { name: "Edit grid size" }));
+  const input = screen.getByRole("textbox", { name: "Grid Size (px)" });
+  await user.clear(input);
+  await user.type(input, "1");
+  expect(screen.getByText(/exceed 5,000 cells/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Apply grid size" })).toBeDisabled();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByText("Grid Size: 50 px")).toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Edit grid size" }));
+  const updatedInput = screen.getByRole("textbox", { name: "Grid Size (px)" });
+  await user.clear(updatedInput);
+  await user.type(updatedInput, "25");
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Apply grid size" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    scenes: [expect.objectContaining({ gridSize: 25 })],
+  })));
+});
+
+test("new scenes start with a 100-pixel grid", async () => {
+  native.open.mockResolvedValue("C:\\map.png");
+  const saveMap = vi.spyOn(assets, "saveMapAsset").mockResolvedValue("assets/maps/map.png");
+  const save = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={campaign} onUpdateCampaign={save}
+    onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("button", { name: "Add Scene" }));
+  await user.type(screen.getByRole("textbox", { name: "Scene Name" }), "New map");
+  await user.click(screen.getByRole("button", { name: "Choose Map Image" }));
+  await screen.findByRole("button", { name: "map.png" });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    scenes: [expect.objectContaining({ name: "New map", gridSize: 100 })],
+  })));
+  native.open.mockReset();
+  saveMap.mockRestore();
+});
+
+test("allows recovery from an already saved oversized grid", async () => {
+  const scene = {
+    id: "scene", name: "Test scene", gridSize: 1, gridColor: "#fff",
+    mapImage: "assets/maps/map.png", mapWidth: 500, mapHeight: 500, tokens: [],
+  };
+  const getAssetUrl = vi.spyOn(assets, "getAssetUrl").mockResolvedValue("map.png");
+  const getImageSize = vi.spyOn(assets, "getImageSize").mockResolvedValue({ width: 500, height: 500 });
+  function Dashboard() {
+    const [current, setCurrent] = useState<Campaign>({ ...campaign, scenes: [scene], activeSceneId: scene.id });
+    return <CampaignDashboard campaign={current} onUpdateCampaign={async (updated) => setCurrent(updated)}
+      onCampaignRestored={vi.fn()} onBack={vi.fn()} />;
+  }
+  const user = userEvent.setup();
+  render(<MantineProvider><Dashboard /></MantineProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("exceeds 5,000 cells");
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  await user.click(screen.getByRole("button", { name: "Edit grid size" }));
+  const input = screen.getByRole("textbox", { name: "Grid Size (px)" });
+  await user.clear(input);
+  await user.type(input, "50");
+  await user.click(screen.getByRole("button", { name: "Apply grid size" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(screen.getByText("Grid Size: 50 px")).toBeInTheDocument();
+  getAssetUrl.mockRestore();
+  getImageSize.mockRestore();
 });
 
 test("editing a library spell updates every linked actor while preserving actor choices", async () => {

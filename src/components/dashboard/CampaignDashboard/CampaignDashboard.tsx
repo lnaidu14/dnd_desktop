@@ -78,6 +78,7 @@ import { itemLibraryStorage } from "@/utils/itemLibraryStorage";
 import { syncActorSpellDefinitions } from "@/utils/spellLibrary";
 import { toCreatureTemplate } from "@/utils/creatureLibrary";
 import { MAX_ROLL_HISTORY } from "@/utils/dice";
+import { DEFAULT_GRID_SIZE, gridExceedsLimit, gridSizeError } from "@/utils/gridLimits";
 import type { DiceRollResult } from "@/utils/dice";
 import { CampaignSaveQueue } from "@/utils/campaignSaveQueue";
 import { useCombatSaveRequirements } from "./useCombatSaveRequirements";
@@ -101,6 +102,39 @@ function formatSaveDate(value?: string): string {
   return Number.isNaN(date.getTime())
     ? "Date unavailable"
     : date.toLocaleString();
+}
+
+function GridSizeEditor({ scene, onSave }: {
+  scene: Scene;
+  onSave: (size: number) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<number | string>(scene.gridSize);
+  const [saving, setSaving] = useState(false);
+  const error = gridSizeError(draft, scene.mapWidth, scene.mapHeight);
+
+  async function apply() {
+    if (error) return;
+    setSaving(true);
+    try {
+      if (await onSave(Number(draft))) setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <Stack gap="xs">
+    {editing ? <>
+      <NumberInput label="Grid Size (px)" value={draft} onChange={setDraft} allowDecimal={false} error={error} />
+      <Group>
+        <Button size="xs" loading={saving} disabled={Boolean(error)} onClick={() => void apply()}>Apply grid size</Button>
+        <Button size="xs" variant="default" disabled={saving} onClick={() => setEditing(false)}>Cancel</Button>
+      </Group>
+    </> : <>
+      <Text size="sm">Grid Size: {scene.gridSize} px</Text>
+      <Button size="xs" variant="default" onClick={() => { setDraft(scene.gridSize); setEditing(true); }}>Edit grid size</Button>
+    </>}
+  </Stack>;
 }
 
 export function CampaignDashboard({
@@ -293,7 +327,7 @@ export function CampaignDashboard({
     return () => observer.disconnect();
   }, []);
 
-  const gridSize = activeScene?.gridSize ?? 50;
+  const gridSize = activeScene?.gridSize ?? DEFAULT_GRID_SIZE;
 
   const cols = Math.ceil((activeScene?.mapWidth ?? 0) / gridSize);
   const rows = Math.ceil((activeScene?.mapHeight ?? 0) / gridSize);
@@ -1064,7 +1098,7 @@ export function CampaignDashboard({
     const newScene: Scene = {
       id: `scene_${Date.now()}`,
       name: values.name.trim(),
-      gridSize: 50,
+      gridSize: DEFAULT_GRID_SIZE,
       gridColor: "#ffffffff",
       mapImage: savedRelativePath,
       tokens: [],
@@ -1360,7 +1394,8 @@ export function CampaignDashboard({
                           activeScene &&
                           activeScene.mapWidth &&
                           activeScene.mapHeight &&
-                          activeScene.gridSize > 0,
+                          activeScene.gridSize > 0 &&
+                          !gridExceedsLimit(rows, cols),
                         )}
                         onImportToken={handleImportToken}
                         onCreateActor={handleCreateActor}
@@ -1555,14 +1590,14 @@ export function CampaignDashboard({
                                 }
                               />
 
-                              <NumberInput
-                                label="Grid Size (px)"
-                                value={activeScene.gridSize || 50}
-                                onChange={(value) =>
-                                  handleUpdateActiveScene({
-                                    gridSize: Number(value),
-                                  })
-                                }
+                              <GridSizeEditor
+                                key={activeScene.id}
+                                scene={activeScene}
+                                onSave={(size) => updateScene(activeScene.id, (scene) => {
+                                  const error = gridSizeError(size, scene.mapWidth, scene.mapHeight);
+                                  if (error) throw new Error(error);
+                                  return { ...scene, gridSize: size };
+                                })}
                               />
                             </>
                           ) : (

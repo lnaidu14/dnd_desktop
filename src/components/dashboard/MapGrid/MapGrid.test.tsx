@@ -126,6 +126,12 @@ function renderMapGrid(
 }
 
 describe("MapGrid actor integration", () => {
+  test("does not render a dangerously large saved grid", () => {
+    renderMapGrid(token, 100000, 100000);
+    expect(screen.getByRole("alert")).toHaveTextContent("exceeds 5,000 cells");
+    expect(screen.queryByAltText("Map")).not.toBeInTheDocument();
+  });
+
   test("shows the linked actor's initial for a placed token without an image", () => {
     renderMapGrid({ ...token, name: "Old name", imageUrl: undefined, actorId: character.id });
     expect(screen.getByRole("img", { name: "Aria" })).toHaveTextContent("A");
