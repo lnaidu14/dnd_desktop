@@ -42,6 +42,18 @@ test("the sidebar can be hidden and reopened with its selected tab", async () =>
   expect(screen.getByRole("heading", { name: "Dice Roller" })).toBeInTheDocument();
 });
 
+test("saves the campaign's coin weight preference", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<MantineProvider><CampaignDashboard campaign={campaign} onUpdateCampaign={save}
+    onCampaignRestored={vi.fn()} onBack={vi.fn()} /></MantineProvider>);
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  const setting = screen.getByRole("switch", { name: /Include coins in carried weight/ });
+  expect(setting).toBeChecked();
+  await user.click(setting);
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ includeCoinWeight: false })));
+});
+
 test("editing a library spell updates every linked actor while preserving actor choices", async () => {
   const spell: Spell = { id: "spell", name: "Test spell", level: 1, description: "Original" };
   let library = [spell];

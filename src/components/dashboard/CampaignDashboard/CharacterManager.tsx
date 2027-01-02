@@ -27,6 +27,9 @@ import CharacterClasses from "./CharacterClasses";
 import ActorSpells from "./ActorSpells";
 import type { ClassLibraryStore } from "./ClassLibrary";
 import type { SpellLibraryStore } from "./SpellLibrary";
+import type { ItemLibraryStore } from "./ItemLibrary";
+import ActorInventory from "./ActorInventory";
+import { syncEquipmentArmorClass } from "@/utils/itemLibrary";
 import { conditionMovementEffects } from "@/utils/conditions";
 import type {
   AbilityScoreName,
@@ -74,6 +77,8 @@ interface CharacterManagerProps {
   onRollAttack?: (actorId: string, attackId: string) => void;
   classStore?: ClassLibraryStore;
   spellStore?: SpellLibraryStore;
+  itemStore?: ItemLibraryStore;
+  includeCoinWeight?: boolean;
   campaignSpells?: Spell[];
   onRollSpellAttack?: (actorId: string, spell: Spell, source: SpellcastingSource) => void;
 }
@@ -233,6 +238,8 @@ export default function CharacterManager({
   onRollAttack,
   classStore,
   spellStore,
+  itemStore,
+  includeCoinWeight = true,
   campaignSpells,
   onRollSpellAttack,
 }: CharacterManagerProps) {
@@ -409,7 +416,7 @@ export default function CharacterManager({
               ...actor.hitPoints,
               temporary: actor.hitPoints.temporary ?? 0,
             },
-      armorClass: actor.armorClass,
+      armorClass: actor.equipmentArmorClass?.manual ?? actor.armorClass,
       speed: actor.speed,
       initiativeBonus: actor.initiativeBonus,
       proficiencyBonus: actor.proficiencyBonus,
@@ -493,6 +500,9 @@ export default function CharacterManager({
       essential: values.essential,
       deathSaves: existingActor?.deathSaves,
       armorClass: values.armorClass,
+      equipmentArmorClass: (existingActor ?? sourceActor)?.equipmentArmorClass
+        ? { manual: values.armorClass }
+        : undefined,
       speed: values.speed,
       initiativeBonus: values.initiativeBonus,
       proficiencyBonus: values.proficiencyBonus,
@@ -501,9 +511,10 @@ export default function CharacterManager({
       inventory: existingActor
         ? existingActor.inventory
         : (sourceActor?.inventory ?? []).map((item) => ({
-            ...item,
+            ...structuredClone(item),
             id: crypto.randomUUID(),
           })),
+      currency: existingActor?.currency ?? structuredClone(sourceActor?.currency),
       spells: existingActor
         ? existingActor.spells
         : structuredClone(sourceActor?.spells ?? []),
@@ -540,10 +551,10 @@ export default function CharacterManager({
             } satisfies Monster);
 
     try {
-      const healthUpdatedActor = updateActorHealthFromSheet(
+      const healthUpdatedActor = syncEquipmentArmorClass(updateActorHealthFromSheet(
         existingActor,
         actor,
-      );
+      ));
       const saved = existingActor
         ? await onUpdateActor(healthUpdatedActor)
         : await onCreateActor(healthUpdatedActor, values.placeOnScene);
@@ -812,6 +823,11 @@ export default function CharacterManager({
                       <ActorSpells key={`spells-${selectedActor.id}`} actor={selectedActor} store={spellStore}
                         campaignSpells={campaignSpells} onUpdateActor={onUpdateActor} onRollSpellAttack={onRollSpellAttack} />
                     </Paper>}
+                  {!libraryMode && itemStore &&
+                    <Paper component="section" aria-label="Inventory" withBorder p="xs">
+                      <ActorInventory key={`inventory-${selectedActor.id}`} actor={selectedActor} store={itemStore}
+                        includeCoinWeight={includeCoinWeight} onUpdateActor={onUpdateActor} />
+                    </Paper>}
                   <Paper component="section" aria-label="Actor statistics" withBorder p="xs">
                     <Stack gap="xs">
                       <Text size="sm" fw={600}>Statistics</Text>
@@ -932,7 +948,7 @@ export default function CharacterManager({
                   {onUseTemplate && <Button size="xs" onClick={() => void onUseTemplate(selectedActor)}>Add to campaign</Button>}
                   {onSaveTemplate && selectedActor.kind !== "character" && <>
                     <Button size="xs" variant="light" onClick={() => void onSaveTemplate(selectedActor)}>Save to library</Button>
-                    <Text size="xs" c="dimmed">Saves a new, independent library copy without token images, conditions, inventory or spells.</Text>
+                    <Text size="xs" c="dimmed">Saves a new, independent library copy without token images, conditions, inventory, currency or spells.</Text>
                   </>}
                   {(selectedActor.description || selectedActor.notes) && <Paper component="section" aria-label="Description and notes" withBorder p="xs">
                     <Stack gap="xs">
@@ -1214,7 +1230,8 @@ export default function CharacterManager({
                   }
                 />}
                 <NumberInput
-                  label="Armor class"
+                  label={(actors.find((actor) => actor.id === (editingActorId ?? duplicatingActorId))?.equipmentArmorClass)
+                    ? "Manual armor class (used when automatic AC is off)" : "Armor class"}
                   min={0}
                   allowDecimal={false}
                   value={form.values.armorClass}
