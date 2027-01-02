@@ -1,4 +1,5 @@
 import DiceRoller from "@/components/dashboard/DiceRoller/DiceRoller";
+import type { SpellAttackRequest } from "@/components/dashboard/DiceRoller/DiceRoller";
 import { useRef, useState } from "react";
 import type { Actor, Character } from "@/types/campaigns";
 import type { DiceRollResult } from "@/utils/dice";
@@ -9,11 +10,14 @@ import { useCombatSaveRequirements } from "@/components/dashboard/CampaignDashbo
 import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
 import CreatureLibrary from "@/components/dashboard/CampaignDashboard/CreatureLibrary";
 import ClassLibrary from "@/components/dashboard/CampaignDashboard/ClassLibrary";
+import SpellLibrary from "@/components/dashboard/CampaignDashboard/SpellLibrary";
 import CharacterClasses from "@/components/dashboard/CampaignDashboard/CharacterClasses";
+import ActorSpells from "@/components/dashboard/CampaignDashboard/ActorSpells";
 import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
 import { EXAMPLE_CLASSES } from "@/utils/classLibrary";
+import { SPELL_PRESETS_2014, syncActorSpellDefinitions } from "@/utils/spellLibrary";
 import type { CreatureTemplate } from "@/utils/creatureLibrary";
-import type { ClassDefinition } from "@/types/campaigns";
+import type { ClassDefinition, Spell, SpellcastingSource } from "@/types/campaigns";
 
 const demoActor: Character = {
   id: "demo-hero",
@@ -52,6 +56,8 @@ export default function Playground() {
   const [showTarget, setShowTarget] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
   const [showClassLibrary, setShowClassLibrary] = useState(false);
+  const [showSpellLibrary, setShowSpellLibrary] = useState(false);
+  const [spellAttackRequest, setSpellAttackRequest] = useState<SpellAttackRequest | null>(null);
   const [libraryStore] = useState(() => {
     let entries: CreatureTemplate[] = structuredClone(EXAMPLE_CREATURES);
     return {
@@ -72,6 +78,16 @@ export default function Playground() {
       },
     };
   });
+  const [spellStore] = useState(() => {
+    let entries: Spell[] = structuredClone(SPELL_PRESETS_2014);
+    return {
+      load: async () => structuredClone(entries),
+      update: async (change: (current: Spell[]) => Spell[]) => {
+        entries = change(structuredClone(entries));
+        return structuredClone(entries);
+      },
+    };
+  });
   const [history, setHistory] = useState<DiceRollResult[]>([]);
   const [showCombatDemo, setShowCombatDemo] = useState(false);
   const encounterGeneration = useRef(0);
@@ -82,6 +98,11 @@ export default function Playground() {
 
   function recordRoll(result: DiceRollResult) {
     setHistory((previous) => [result, ...previous].slice(0, MAX_ROLL_HISTORY));
+  }
+
+  function requestSpellAttack(actorId: string, spell: Spell, source: SpellcastingSource) {
+    setSpellAttackRequest({ actorId, spellName: spell.name, ability: source.ability, adjustment: source.attackAdjustment ?? 0 });
+    document.getElementById("playground-dice")?.scrollIntoView();
   }
 
   async function recordActorRoll(
@@ -149,16 +170,31 @@ export default function Playground() {
           {showClassLibrary ? "Hide class library" : "Show class library"}
         </button>
         {showClassLibrary && <div style={{ height: 600 }}><ClassLibrary store={classStore} playground /></div>}
+        <button type="button" onClick={() => setShowSpellLibrary((current) => !current)}>
+          {showSpellLibrary ? "Hide spell library" : "Show spell library"}
+        </button>
+        {showSpellLibrary && <div style={{ height: 600 }}><SpellLibrary store={spellStore} playground onLibraryChange={async (spells) => {
+          setActor((current) => syncActorSpellDefinitions(current, spells));
+          setTarget((current) => syncActorSpellDefinitions(current, spells));
+          return true;
+        }} /></div>}
         {actor.kind === "character" && <CharacterClasses actor={actor} store={classStore}
           onUpdateActor={async (updated) => { setActor(updated); return true; }} />}
+        <ActorSpells key={`spells-${actor.id}`} actor={actor} store={spellStore}
+          onUpdateActor={async (updated) => { setActor(updated); return true; }}
+          onRollSpellAttack={requestSpellAttack} />
         <section aria-label="Demo Hero conditions">
           <ConditionManager actor={actor} onUpdateActor={async (updated) => { setActor(updated); return true; }} initiallyOpen />
         </section>
         <button type="button" onClick={() => setShowTarget(true)} disabled={showTarget}>Add test target</button>
-        {showTarget && <section aria-label={`${target.name} conditions`}>
+        {showTarget && <section aria-label={`${target.name} demo`}>
           <h3>{target.name}</h3>
           <button type="button" disabled={showCombatDemo} onClick={() => setTarget(demoTarget)}>Reset to default test target</button>
-          <ConditionManager actor={target} onUpdateActor={async (updated) => { setTarget(updated); return true; }} />
+          <ActorSpells key={`spells-${target.id}`} actor={target} store={spellStore}
+            onUpdateActor={async (updated) => { setTarget(updated); return true; }} onRollSpellAttack={requestSpellAttack} />
+          <section aria-label={`${target.name} conditions`}>
+            <ConditionManager actor={target} onUpdateActor={async (updated) => { setTarget(updated); return true; }} />
+          </section>
         </section>}
         <button type="button" onClick={() => { combatActiveRef.current = true; setShowCombatDemo(true); }} disabled={showCombatDemo}>
           Start combat demo
@@ -211,6 +247,8 @@ export default function Playground() {
             history={history}
             onRollRecorded={recordRoll}
             onActorRoll={recordActorRoll}
+            spellAttackRequest={spellAttackRequest}
+            onSpellAttackRequestHandled={() => setSpellAttackRequest(null)}
             onClearHistory={() => setHistory([])}
             combatActive={showCombatDemo}
             combatBusy={combatSaves.busy}

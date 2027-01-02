@@ -9,6 +9,7 @@ import {
   Modal,
   MultiSelect,
   NumberInput,
+  Paper,
   ScrollArea,
   Select,
   SimpleGrid,
@@ -23,7 +24,9 @@ import { notifications } from "@mantine/notifications";
 import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
 import AttackActionsEditor from "./AttackActionsEditor";
 import CharacterClasses from "./CharacterClasses";
+import ActorSpells from "./ActorSpells";
 import type { ClassLibraryStore } from "./ClassLibrary";
+import type { SpellLibraryStore } from "./SpellLibrary";
 import { conditionMovementEffects } from "@/utils/conditions";
 import type {
   AbilityScoreName,
@@ -37,6 +40,8 @@ import type {
   Monster,
   NPC,
   SkillName,
+  Spell,
+  SpellcastingSource,
   Token,
 } from "@/types/campaigns";
 import {
@@ -68,6 +73,9 @@ interface CharacterManagerProps {
   onSaveTemplate?: (actor: Actor) => Promise<boolean>;
   onRollAttack?: (actorId: string, attackId: string) => void;
   classStore?: ClassLibraryStore;
+  spellStore?: SpellLibraryStore;
+  campaignSpells?: Spell[];
+  onRollSpellAttack?: (actorId: string, spell: Spell, source: SpellcastingSource) => void;
 }
 
 interface ActorFormValues {
@@ -224,6 +232,9 @@ export default function CharacterManager({
   onSaveTemplate,
   onRollAttack,
   classStore,
+  spellStore,
+  campaignSpells,
+  onRollSpellAttack,
 }: CharacterManagerProps) {
   const [formOpened, setFormOpened] = useState(false);
   const [editingActorId, setEditingActorId] = useState<string | null>(null);
@@ -495,7 +506,8 @@ export default function CharacterManager({
           })),
       spells: existingActor
         ? existingActor.spells
-        : (sourceActor?.spells ?? []).map((spell) => ({ ...spell })),
+        : structuredClone(sourceActor?.spells ?? []),
+      spellcasting: existingActor?.spellcasting ?? structuredClone(sourceActor?.spellcasting),
       conditions: existingActor ? existingActor.conditions : [],
     };
 
@@ -792,127 +804,150 @@ export default function CharacterManager({
                     )}
                   </Group>
                   {selectedActor.kind === "character" && classStore &&
-                    <CharacterClasses key={`classes-${selectedActor.id}`} actor={selectedActor} store={classStore} onUpdateActor={onUpdateActor} />}
-                  <SimpleGrid cols={2} spacing="xs">
-                    <Text size="sm">
-                      HP: {selectedActor.hitPoints.current}/
-                      {selectedActor.hitPoints.maximum}
-                      {selectedActor.hitPoints.temporary
-                        ? ` (+${selectedActor.hitPoints.temporary})`
-                        : ""}
-                    </Text>
-                    <Text size="sm">AC: {selectedActor.armorClass}</Text>
-                    <Text size="sm">Speed: {selectedActor.speed} ft.</Text>
-                    {movement && movement.rules.length > 0 && (
-                      <Text size="sm" c="orange">
-                        Adjusted voluntary movement: {movement.speed} ft
-                        {" "}({movement.rules.map((item) => item.name).join(", ")}).
-                      </Text>
-                    )}
-                    <Text size="sm">
-                      Initiative: {formatBonus(selectedActor.initiativeBonus)}
-                    </Text>
-                    <Text size="sm">
-                      Proficiency: {formatBonus(selectedActor.proficiencyBonus)}
-                    </Text>
-                  </SimpleGrid>
-                  <Text size="sm" fw={600}>
-                    Ability scores
-                  </Text>
-                  <SimpleGrid cols={3} spacing="xs">
-                    {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
-                      <Text key={value} size="sm">
-                        {label.slice(0, 3).toUpperCase()}:{" "}
-                        {selectedActor.abilityScores[value]}
-                      </Text>
-                    ))}
-                  </SimpleGrid>
-                  <Text size="sm">
-                    <strong>Saving throw proficiencies:</strong>{" "}
-                    {formatList(selectedActor.savingThrows, formatAbilityName)}
-                  </Text>
-                  <Text size="sm" fw={600}>
-                    Saving throw bonuses
-                  </Text>
-                  <SimpleGrid cols={3} spacing="xs">
-                    {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
-                      <Text key={value} size="sm">
-                        {label.slice(0, 3).toUpperCase()}:{" "}
-                        {formatBonus(savingThrowModifier(selectedActor, value))}
-                      </Text>
-                    ))}
-                  </SimpleGrid>
-                  {lifeState !== "alive" && isEssential(selectedActor) && (
-                    <>
-                      <Text size="sm">
-                        Death saves: {getDeathSaves(selectedActor).successes}{" "}
-                        successes, {getDeathSaves(selectedActor).failures}{" "}
-                        failures
-                      </Text>
-                      <Group gap="xs">
-                        {lifeState === "dying" && (
-                          <Button size="xs" variant="default" loading={savingDeathState}
-                            onClick={() => void saveDeathState(selectedActor, false)}>
-                            Mark stable
-                          </Button>
+                    <Paper component="section" aria-label="Class progression" withBorder p="xs">
+                      <CharacterClasses key={`classes-${selectedActor.id}`} actor={selectedActor} store={classStore} onUpdateActor={onUpdateActor} />
+                    </Paper>}
+                  {!libraryMode && spellStore &&
+                    <Paper component="section" aria-label="Spellcasting" withBorder p="xs">
+                      <ActorSpells key={`spells-${selectedActor.id}`} actor={selectedActor} store={spellStore}
+                        campaignSpells={campaignSpells} onUpdateActor={onUpdateActor} onRollSpellAttack={onRollSpellAttack} />
+                    </Paper>}
+                  <Paper component="section" aria-label="Actor statistics" withBorder p="xs">
+                    <Stack gap="xs">
+                      <Text size="sm" fw={600}>Statistics</Text>
+                      <SimpleGrid cols={2} spacing="xs">
+                        <Text size="sm">
+                          HP: {selectedActor.hitPoints.current}/
+                          {selectedActor.hitPoints.maximum}
+                          {selectedActor.hitPoints.temporary
+                            ? ` (+${selectedActor.hitPoints.temporary})`
+                            : ""}
+                        </Text>
+                        <Text size="sm">AC: {selectedActor.armorClass}</Text>
+                        <Text size="sm">Speed: {selectedActor.speed} ft.</Text>
+                        {movement && movement.rules.length > 0 && (
+                          <Text size="sm" c="orange">
+                            Adjusted voluntary movement: {movement.speed} ft
+                            {" "}({movement.rules.map((item) => item.name).join(", ")}).
+                          </Text>
                         )}
-                        <Button size="xs" variant="subtle" disabled={savingDeathState} onClick={() => {
-                          const saves = getDeathSaves(selectedActor);
-                          setDeathSuccesses(saves.successes);
-                          setDeathFailures(saves.failures);
-                          setDeathCorrectionOpen(true);
-                        }}>Correct death saves</Button>
-                      </Group>
-                    </>
-                  )}
-                  {lifeState === "stable" && (
-                    <Text size="xs" c="dimmed">
-                      Stable, but unconscious at 0 HP.
-                    </Text>
-                  )}
-                  {lifeState === "dead" && (
-                    <Button
-                      size="xs"
-                      variant="default"
-                      onClick={() => void handleReviveActor(selectedActor)}
-                    >
-                      Revive (set HP to 1)
-                    </Button>
-                  )}
-                  <Text size="sm">
-                    <strong>Skills:</strong>{" "}
-                    {formatList(
-                      selectedActor.skills,
-                      (skill) =>
-                        SKILL_OPTIONS.find((option) => option.value === skill)
-                          ?.label ?? skill,
-                    )}
-                  </Text>
-                  {selectedActor.skillBonuses && Object.entries(selectedActor.skillBonuses).map(([skill, bonus]) =>
-                    <Text key={skill} size="sm">{SKILL_OPTIONS.find((option) => option.value === skill)?.label ?? skill}: {bonus >= 0 ? "+" : ""}{bonus}</Text>)}
-                  {(selectedActor.attacks ?? []).map((attack) => <Stack key={attack.id} gap={0}>
-                    <Group justify="space-between">
-                      <Text size="sm">{attack.name}: {attack.attackBonus >= 0 ? "+" : ""}{attack.attackBonus} to hit; {attack.damageDiceCount}d{attack.damageDie}{attack.damageBonus >= 0 ? "+" : ""}{attack.damageBonus} {attack.damageType}</Text>
-                      {onRollAttack && <Button size="xs" variant="light" onClick={() => onRollAttack(selectedActor.id, attack.id)}>Roll attack</Button>}
-                    </Group>
-                    {attack.description && <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{attack.description}</Text>}
-                  </Stack>)}
-                  {!libraryMode && <ConditionManager key={`conditions-${selectedActor.id}`} actor={selectedActor} onUpdateActor={onUpdateActor} />}
+                        <Text size="sm">
+                          Initiative: {formatBonus(selectedActor.initiativeBonus)}
+                        </Text>
+                        <Text size="sm">
+                          Proficiency: {formatBonus(selectedActor.proficiencyBonus)}
+                        </Text>
+                      </SimpleGrid>
+                      <Text size="sm" fw={600}>
+                        Ability scores
+                      </Text>
+                      <SimpleGrid cols={3} spacing="xs">
+                        {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
+                          <Text key={value} size="sm">
+                            {label.slice(0, 3).toUpperCase()}:{" "}
+                            {selectedActor.abilityScores[value]}
+                          </Text>
+                        ))}
+                      </SimpleGrid>
+                      <Text size="sm">
+                        <strong>Saving throw proficiencies:</strong>{" "}
+                        {formatList(selectedActor.savingThrows, formatAbilityName)}
+                      </Text>
+                      <Text size="sm" fw={600}>
+                        Saving throw bonuses
+                      </Text>
+                      <SimpleGrid cols={3} spacing="xs">
+                        {ABILITY_SCORE_OPTIONS.map(({ value, label }) => (
+                          <Text key={value} size="sm">
+                            {label.slice(0, 3).toUpperCase()}:{" "}
+                            {formatBonus(savingThrowModifier(selectedActor, value))}
+                          </Text>
+                        ))}
+                      </SimpleGrid>
+                      {lifeState !== "alive" && isEssential(selectedActor) && (
+                        <>
+                          <Text size="sm">
+                            Death saves: {getDeathSaves(selectedActor).successes}{" "}
+                            successes, {getDeathSaves(selectedActor).failures}{" "}
+                            failures
+                          </Text>
+                          <Group gap="xs">
+                            {lifeState === "dying" && (
+                              <Button size="xs" variant="default" loading={savingDeathState}
+                                onClick={() => void saveDeathState(selectedActor, false)}>
+                                Mark stable
+                              </Button>
+                            )}
+                            <Button size="xs" variant="subtle" disabled={savingDeathState} onClick={() => {
+                              const saves = getDeathSaves(selectedActor);
+                              setDeathSuccesses(saves.successes);
+                              setDeathFailures(saves.failures);
+                              setDeathCorrectionOpen(true);
+                            }}>Correct death saves</Button>
+                          </Group>
+                        </>
+                      )}
+                      {lifeState === "stable" && (
+                        <Text size="xs" c="dimmed">
+                          Stable, but unconscious at 0 HP.
+                        </Text>
+                      )}
+                      {lifeState === "dead" && (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          onClick={() => void handleReviveActor(selectedActor)}
+                        >
+                          Revive (set HP to 1)
+                        </Button>
+                      )}
+                      <Text size="sm">
+                        <strong>Skills:</strong>{" "}
+                        {formatList(
+                          selectedActor.skills,
+                          (skill) =>
+                            SKILL_OPTIONS.find((option) => option.value === skill)
+                              ?.label ?? skill,
+                        )}
+                      </Text>
+                      {selectedActor.skillBonuses && Object.entries(selectedActor.skillBonuses).map(([skill, bonus]) =>
+                        <Text key={skill} size="sm">{SKILL_OPTIONS.find((option) => option.value === skill)?.label ?? skill}: {bonus >= 0 ? "+" : ""}{bonus}</Text>)}
+                    </Stack>
+                  </Paper>
+                  {(selectedActor.attacks ?? []).length > 0 && <Paper component="section" aria-label="Attacks" withBorder p="xs">
+                    <Stack gap="xs">
+                      <Text size="sm" fw={600}>Attacks</Text>
+                      {(selectedActor.attacks ?? []).map((attack) => <Stack key={attack.id} gap={0}>
+                        <Group justify="space-between">
+                          <Text size="sm">{attack.name}: {attack.attackBonus >= 0 ? "+" : ""}{attack.attackBonus} to hit; {attack.damageDiceCount}d{attack.damageDie}{attack.damageBonus >= 0 ? "+" : ""}{attack.damageBonus} {attack.damageType}</Text>
+                          {onRollAttack && <Button size="xs" variant="light" onClick={() => onRollAttack(selectedActor.id, attack.id)}>Roll attack</Button>}
+                        </Group>
+                        {attack.description && <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{attack.description}</Text>}
+                      </Stack>)}
+                    </Stack>
+                  </Paper>}
+                  {!libraryMode && <Paper component="section" aria-label="Status effects" withBorder p="xs">
+                    <ConditionManager key={`conditions-${selectedActor.id}`} actor={selectedActor} onUpdateActor={onUpdateActor} />
+                  </Paper>}
                   {onUseTemplate && <Button size="xs" onClick={() => void onUseTemplate(selectedActor)}>Add to campaign</Button>}
                   {onSaveTemplate && selectedActor.kind !== "character" && <>
                     <Button size="xs" variant="light" onClick={() => void onSaveTemplate(selectedActor)}>Save to library</Button>
                     <Text size="xs" c="dimmed">Saves a new, independent library copy without token images, conditions, inventory or spells.</Text>
                   </>}
-                  {selectedActor.description && (
-                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
-                      <strong>Description:</strong> {selectedActor.description}
-                    </Text>
-                  )}
-                  {selectedActor.notes && (
-                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
-                      <strong>Notes:</strong> {selectedActor.notes}
-                    </Text>
-                  )}
+                  {(selectedActor.description || selectedActor.notes) && <Paper component="section" aria-label="Description and notes" withBorder p="xs">
+                    <Stack gap="xs">
+                      {selectedActor.description && (
+                        <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                          <strong>Description:</strong> {selectedActor.description}
+                        </Text>
+                      )}
+                      {selectedActor.notes && (
+                        <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                          <strong>Notes:</strong> {selectedActor.notes}
+                        </Text>
+                      )}
+                    </Stack>
+                  </Paper>}
                   <Group grow gap={4} wrap="nowrap">
                     <Button
                       size="xs"

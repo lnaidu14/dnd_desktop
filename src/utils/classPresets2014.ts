@@ -6,7 +6,7 @@ export const LEGACY_PRESET_DESCRIPTION = "2014 SRD progression. Feature names an
 
 const descriptions: Record<string, string> = {
   "Ability Score Improvement": "Increase ability scores or choose a feat if your DM allows feats.",
-  "Spellcasting": "Use this class's spellcasting rules. Spell lists and spell-slot tracking are not yet available.",
+  "Spellcasting": "Use this class's spellcasting rules; spells and spell slots are tracked separately.",
   "Fighting Style": "Choose a fighting style from those available to your class.",
   "Extra Attack": "Make two attacks when you take the Attack action.",
   "Expertise": "Choose eligible proficiencies to double your proficiency bonus.",
