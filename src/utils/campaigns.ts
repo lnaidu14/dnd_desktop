@@ -8,6 +8,7 @@ import type {
   DeathSaves,
 } from "@/types/campaigns";
 import { MAX_ROLL_HISTORY, type DiceRollResult } from "@/utils/dice";
+import { syncEquipmentArmorClass } from "@/utils/itemLibrary";
 
 export const CURRENT_CAMPAIGN_SCHEMA_VERSION = 5;
 
@@ -71,7 +72,7 @@ function normalizeActor(actor: Actor): Actor {
   };
 
   if (actor.kind === "character") {
-    return {
+    return syncEquipmentArmorClass({
       ...actor,
       ...common,
       kind: "character",
@@ -79,14 +80,14 @@ function normalizeActor(actor: Actor): Actor {
       className: actor.className ?? "",
       level: actor.level ?? 1,
       alignment: actor.alignment ?? "Unaligned",
-    };
+    });
   }
 
   if (actor.kind === "npc") {
-    return { ...actor, ...common, kind: "npc" };
+    return syncEquipmentArmorClass({ ...actor, ...common, kind: "npc" });
   }
 
-  return { ...actor, ...common, kind: "monster" };
+  return syncEquipmentArmorClass({ ...actor, ...common, kind: "monster" });
 }
 
 export function updateCampaignActor(
@@ -96,7 +97,7 @@ export function updateCampaignActor(
   return {
     ...campaign,
     actors: campaign.actors.map((actor) =>
-      actor.id === updatedActor.id ? updatedActor : actor,
+      actor.id === updatedActor.id ? syncEquipmentArmorClass(updatedActor) : actor,
     ),
     scenes: campaign.scenes.map((scene) => ({
       ...scene,

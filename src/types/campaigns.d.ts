@@ -62,6 +62,24 @@ export interface DeathSaves {
   status: "dying" | "stable" | "dead";
 }
 
+export type ItemCategory = "weapon" | "armor" | "tool" | "consumable" | "treasure" | "magic";
+export type EquipmentSlot = "main-hand" | "off-hand" | "armor" | "worn";
+export type ItemEquipment =
+  | { kind: "weapon"; hands: 1 | 2; damage?: string }
+  | { kind: "armor"; baseAC: number; dexterity: "none" | "full" | "max2" }
+  | { kind: "shield"; bonus: number }
+  | { kind: "worn" };
+
+export interface ItemDefinition {
+  id: string;
+  name: string;
+  description?: string;
+  categories: ItemCategory[];
+  weight?: number;
+  value?: string;
+  equipment?: ItemEquipment;
+}
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -70,6 +88,17 @@ export interface InventoryItem {
   weight?: number;
   value?: string;
   equipped?: boolean;
+  categories?: ItemCategory[];
+  equipment?: ItemEquipment;
+  slot?: EquipmentSlot;
+}
+
+export interface Currency {
+  copper: number;
+  silver: number;
+  electrum: number;
+  gold: number;
+  platinum: number;
 }
 
 export interface Spell {
@@ -206,12 +235,14 @@ export interface ActorBase {
   essential?: boolean;
   deathSaves?: DeathSaves;
   armorClass: number;
+  equipmentArmorClass?: { manual: number };
   initiativeBonus: number;
   speed: number;
   proficiencyBonus: number;
   savingThrows: AbilityScoreName[];
   skills: SkillName[];
   inventory: InventoryItem[];
+  currency?: Currency;
   spells: ActorSpell[];
   spellcasting?: ActorSpellcasting;
   conditions: Condition[];
@@ -300,6 +331,7 @@ export interface Campaign {
   sessions: Session[];
   notes: Note[];
   rollHistory: DiceRollResult[];
+  includeCoinWeight?: boolean;
   activeSceneId?: string;
   updatedAt?: string;
 }

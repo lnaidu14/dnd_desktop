@@ -7,10 +7,15 @@ test("library copies have independent hit points, conditions, and attacks", () =
   source.hitPoints.current = 1;
   source.conditions = [{ id: "c", name: "Poisoned" }];
   source.tokenImagePath = "campaigns/one/assets/tokens/test.png";
+  source.currency = { copper: 0, silver: 0, electrum: 0, gold: 25, platinum: 0 };
+  source.equipmentArmorClass = { manual: 11 };
   const copy = toCreatureTemplate(source, "new");
   expect(copy.hitPoints.current).toBe(copy.hitPoints.maximum);
   expect(copy.conditions).toEqual([]);
   expect(copy.tokenImagePath).toBeUndefined();
+  expect(copy.currency).toBeUndefined();
+  expect(copy.equipmentArmorClass).toBeUndefined();
+  expect(copy.armorClass).toBe(source.armorClass);
   copy.attacks![0].name = "Changed";
   expect(source.attacks![0].name).not.toBe("Changed");
 });
