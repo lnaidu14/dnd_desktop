@@ -1,0 +1,12 @@
+.deleteButton {
+  background-color: var(--mantine-color-red-filled);
+  color: var(--mantine-color-white);
+}
+
+.deleteButton:hover:not(:disabled) {
+  background-color: var(--mantine-color-red-filled-hover);
+}
+
+.deleteButton:disabled {
+  opacity: 0.5;
+}

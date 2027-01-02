@@ -23,6 +23,7 @@ import {
   updateActorHealthFromSheet,
 } from "./campaigns";
 import { rollMultipleDice } from "./dice";
+import { EXAMPLE_CLASSES } from "./classLibrary";
 
 const baseCampaign = {
   id: "campaign-1",
@@ -383,6 +384,22 @@ describe("normalizeCampaign", () => {
           relativePath: "new-image.png",
         });
       }
+    });
+
+    test("saving a character's class leaves other actors unchanged", () => {
+      const campaign = makeCampaignWithActor();
+      const aria = {
+        ...campaign.actors[0], id: "aria", name: "Aria", kind: "character" as const,
+        race: "Elf", className: "Cleric", level: 1, alignment: "Unaligned" as const,
+      };
+      const other = { ...aria, id: "other", name: "Other", className: "Ranger" };
+      const monster = { ...campaign.actors[0], id: "goblin", name: "Gnoblin", kind: "monster" as const };
+      const before = { ...campaign, actors: [aria, other, monster] };
+      const updatedAria = { ...aria, classes: [{ definition: structuredClone(EXAMPLE_CLASSES.find((entry) => entry.name === "Cleric")!), level: 1 }] };
+      const after = updateCampaignActor(before, mergeActorChanges(aria, updatedAria, aria));
+      expect(after.actors[0]).toEqual(updatedAria);
+      expect(after.actors[1]).toBe(other);
+      expect(after.actors[2]).toBe(monster);
     });
 
     test("deletes an actor and cleans up scene and note references", () => {

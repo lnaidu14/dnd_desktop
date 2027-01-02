@@ -8,8 +8,12 @@ import { InitiativeTracker } from "@/components/dashboard/MapGrid/InitiativeTrac
 import { useCombatSaveRequirements } from "@/components/dashboard/CampaignDashboard/useCombatSaveRequirements";
 import ConditionManager from "@/components/dashboard/ConditionManager/ConditionManager";
 import CreatureLibrary from "@/components/dashboard/CampaignDashboard/CreatureLibrary";
+import ClassLibrary from "@/components/dashboard/CampaignDashboard/ClassLibrary";
+import CharacterClasses from "@/components/dashboard/CampaignDashboard/CharacterClasses";
 import { EXAMPLE_CREATURES } from "@/utils/creatureLibrary";
+import { EXAMPLE_CLASSES } from "@/utils/classLibrary";
 import type { CreatureTemplate } from "@/utils/creatureLibrary";
+import type { ClassDefinition } from "@/types/campaigns";
 
 const demoActor: Character = {
   id: "demo-hero",
@@ -47,11 +51,22 @@ export default function Playground() {
   const [target, setTarget] = useState<Actor>(demoTarget);
   const [showTarget, setShowTarget] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [showClassLibrary, setShowClassLibrary] = useState(false);
   const [libraryStore] = useState(() => {
     let entries: CreatureTemplate[] = structuredClone(EXAMPLE_CREATURES);
     return {
       load: async () => structuredClone(entries),
       update: async (change: (current: CreatureTemplate[]) => CreatureTemplate[]) => {
+        entries = change(structuredClone(entries));
+        return structuredClone(entries);
+      },
+    };
+  });
+  const [classStore] = useState(() => {
+    let entries: ClassDefinition[] = structuredClone(EXAMPLE_CLASSES);
+    return {
+      load: async () => structuredClone(entries),
+      update: async (change: (current: ClassDefinition[]) => ClassDefinition[]) => {
         entries = change(structuredClone(entries));
         return structuredClone(entries);
       },
@@ -130,6 +145,12 @@ export default function Playground() {
               return true;
             }} />
         </div>}
+        <button type="button" onClick={() => setShowClassLibrary((current) => !current)}>
+          {showClassLibrary ? "Hide class library" : "Show class library"}
+        </button>
+        {showClassLibrary && <div style={{ height: 600 }}><ClassLibrary store={classStore} playground /></div>}
+        {actor.kind === "character" && <CharacterClasses actor={actor} store={classStore}
+          onUpdateActor={async (updated) => { setActor(updated); return true; }} />}
         <section aria-label="Demo Hero conditions">
           <ConditionManager actor={actor} onUpdateActor={async (updated) => { setActor(updated); return true; }} initiallyOpen />
         </section>
